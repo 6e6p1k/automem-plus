@@ -56,11 +56,10 @@ def main():
     command, args = parsed
     if command == "memories" and data.get("prompt", "").lstrip().startswith("/"):
         return  # the mod's command.run hook answers it; without the mod, the skill tells Claude to say so
-    from automem import commands, gitrepo, handoff, reconcile, session, usage
+    from automem import commands, gitrepo, handoff, project, reconcile, usage
 
-    cwd = session.start_dir(data)
-    root, is_git = gitrepo.project_root(cwd)
-    handoff_file = handoff.handoff_name(gitrepo.branch(cwd) if is_git else None)
+    here = project.Project.of_hook(data)
+    cwd, root, handoff_file = here.cwd, here.root, here.handoff
     if command == "handoff":
         if root:
             usage.log_usage(
@@ -68,7 +67,7 @@ def main():
             )
         add_context(handoff.HANDOFF_CONTEXT.format(name=handoff_file))
     elif command == "reconcile":
-        if not root or not claudecode.auto_memory_on(root):
+        if not here.memory_on:
             return block("Auto memory is off here, so there's nothing to reconcile.")
         add_context(reconcile.context(root, handoff_file, show_all=[a.lower() for a in args[:1]] == ["all"]))
     else:

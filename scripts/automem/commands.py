@@ -14,7 +14,7 @@ import subprocess
 import sys
 from typing import NamedTuple
 
-from automem import canary, constants, gitrepo, handoff, plugin, promote, review, status, store
+from automem import canary, constants, gitrepo, plugin, project, promote, review, status, store
 
 
 class Command(NamedTuple):
@@ -71,8 +71,8 @@ def _review(args, cwd):
 
 
 def _status(args, cwd):
-    root, is_git = gitrepo.project_root(cwd)
-    return status.describe(root, handoff.handoff_name(gitrepo.branch(cwd) if is_git else None))
+    here = project.Project(cwd)
+    return status.describe(here.root, here.handoff)
 
 
 def _retire(args, cwd):
@@ -92,7 +92,7 @@ def _owner(args, cwd):
 
 
 def _promote(args, cwd):
-    root, _ = gitrepo.project_root(cwd)
+    root = project.Project(cwd).root
     if not root:
         return "Not in a project folder."
     return promote.promote(root, args[0]) if args else promote.list_text(root)

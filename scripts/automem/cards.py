@@ -15,7 +15,7 @@ import os
 import re
 import time
 
-from automem import claudecode, constants, gitrepo, handoff, notefiles, notes, plugin, secret_scan, state
+from automem import constants, gitrepo, handoff, notefiles, notes, plugin, project, secret_scan, state
 
 FEATURE = "memory_ui"
 TYPES = ("user", "feedback", "project", "reference")
@@ -85,23 +85,15 @@ def card(folder, rel, current_handoff):
     return out
 
 
-class Project:
-    """The session's project as the cards see it: its memory folder and every spelling of it."""
-
-    def __init__(self, cwd):
-        self.cwd = cwd
-        self.root, self.is_git = gitrepo.project_root(self.cwd)
-        self.folder = claudecode.memory_dir(self.root) if self.root else None
-        branch = gitrepo.branch(self.cwd) if self.is_git else None
-        self.handoff = handoff.handoff_name(branch)
-        self.branch = branch
+class Project(project.Project):
+    """The session's project as the cards see it: whether they show, and every spelling of its folder."""
 
     def why_off(self):
         if state.disabled():
             return f"{constants.DISABLE_ENV} is set"
         if not self.root:
             return "not in a project folder"
-        if not claudecode.auto_memory_on(self.root):
+        if not self.memory_on:
             return "auto memory is off for this project"
         if not plugin.feature_on(FEATURE):
             return f"the memory widgets are retired (/{constants.PLUGIN_NAME}:enable {FEATURE} turns them back on)"

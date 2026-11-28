@@ -12,7 +12,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from automem import claudecode, gitrepo, handoff, jsonfile, plugin, rules, session, state, sync, usage  # noqa: E402
+from automem import claudecode, gitrepo, handoff, jsonfile, plugin, project, rules, session, state, sync, usage  # noqa: E402
 
 LOCK_WAIT, FETCH_TIMEOUT = 3, 6  # seconds; together well under the hook's own timeout
 
@@ -22,16 +22,14 @@ def main():
         return
     data = claudecode.hook_input()
     session_id, source = data.get("session_id", ""), data.get("source", "startup")
-    cwd = session.start_dir(data)
-    root, is_git = gitrepo.project_root(cwd)
-    if not root or not claudecode.auto_memory_on(root):
+    here = project.Project.of_hook(data)
+    if not here.memory_on:
         return
-    branch_name = gitrepo.branch(cwd) if is_git else None
-    handoff_file = handoff.handoff_name(branch_name)
-    parts = rules.rules_text(handoff_file, branch_name)
+    cwd, root, is_git, handoff_file = here.cwd, here.root, here.is_git, here.handoff
+    parts = rules.rules_text(handoff_file, here.branch)
     rid = usage.remember_repo(root)
     if is_git and plugin.feature_on("handoff_rule"):
-        stale = handoff.orphaned_handoffs(claudecode.memory_dir(root), cwd)
+        stale = handoff.orphaned_handoffs(here.folder, cwd)
         if stale:
             parts.append(
                 "These handoff notes belong to branches that no longer exist here (probably merged): "
@@ -57,7 +55,7 @@ def main():
         )
 
     if source in ("startup", "resume", "clear"):
-        has_handoff = os.path.exists(os.path.join(claudecode.memory_dir(root), handoff_file))
+        has_handoff = os.path.exists(os.path.join(here.folder, handoff_file))
         usage.log_usage(
             "session", "start", repo=rid, session=session_id[:8], has_handoff=has_handoff, handoff=handoff_file
         )
