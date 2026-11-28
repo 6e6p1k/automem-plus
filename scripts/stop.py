@@ -15,10 +15,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from automem import (  # noqa: E402
     claudecode,
     constants,
-    gitrepo,
     jsonfile,
     notefiles,
     nudges,
+    project,
     session,
     state,
     store,
@@ -59,10 +59,10 @@ def main():
         return
     data = claudecode.hook_input()
     session_id = data.get("session_id", "")
-    cwd = session.start_dir(data)
-    root, is_git = gitrepo.project_root(cwd)
-    if not root or not claudecode.auto_memory_on(root):
+    here = project.Project.of_hook(data)
+    if not here.memory_on:
         return
+    root, is_git = here.root, here.is_git
     state_path = session.session_state_path(session_id)
     session_state = jsonfile.read_json(state_path, {}) or {
         "root": root,
@@ -71,7 +71,7 @@ def main():
         "prompts": 0,
     }
     session_state["session"] = session_id[:8]
-    folder = claudecode.memory_dir(root)
+    folder = here.folder
     rid = usage.remember_repo(root)
 
     before = session_state.get("prompts", 0)
