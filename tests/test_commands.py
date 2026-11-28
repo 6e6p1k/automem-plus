@@ -100,7 +100,9 @@ def test_every_command_is_a_skill_and_every_skill_a_command():
     root = os.path.dirname(helpers.SCRIPTS)
     listed = {c.name: c for _title, group in commands.GROUPS for c in group}
     assert set(os.listdir(os.path.join(root, "skills"))) == set(listed)
-    assert set(commands.COMMANDS) | {"handoff", "reconcile", "help", "memories"} == set(listed)
+    answered_here = {name for name, c in listed.items() if c.answered_by == commands.HOOK}
+    assert set(commands.COMMANDS) | {"help"} == answered_here
+    assert {name for name, c in listed.items() if c.answered_by == commands.CLAUDE} == set(commands.CONTEXT)
     assert read(os.path.join(root, ".claude-plugin", "plugin.json")).count(f'"name": "{constants.PLUGIN_NAME}"') == 1
     for name, command in listed.items():
         front = read(os.path.join(root, "skills", name, "SKILL.md")).split("---")[1]

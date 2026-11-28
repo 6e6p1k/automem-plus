@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """UserPromptSubmit hook: the plugin's commands, typed as /automem-plus:<name> or ::automem <name>.
 
-handoff and reconcile reach Claude with extra context. /automem-plus:memories passes through to the
-plugin's mod, which opens the viewer (its ::automem spelling is caught by the mod before this hook;
-reaching here means the mod didn't load). Every other command is answered here (see
-automem/commands.py) and never reaches Claude.
+Who answers each one is in automem/commands.py (GROUPS): most are answered here and never reach Claude;
+handoff and reconcile reach Claude with extra context; memories passes through to the plugin's mod.
 """
 
 import json
@@ -54,24 +52,13 @@ def main():
     if not parsed:
         return
     command, args = parsed
-    if command == "memories" and data.get("prompt", "").lstrip().startswith("/"):
-        return  # the mod's command.run hook answers it; without the mod, the skill tells Claude to say so
-    from automem import commands, gitrepo, handoff, project, reconcile, usage
+    from automem import commands
 
-    here = project.Project.of_hook(data)
-    cwd, root, handoff_file = here.cwd, here.root, here.handoff
-    if command == "handoff":
-        if root:
-            usage.log_usage(
-                "handoff_rule", "command", repo=gitrepo.repo_hash(root), session=data.get("session_id", "")[:8]
-            )
-        add_context(handoff.HANDOFF_CONTEXT.format(name=handoff_file))
-    elif command == "reconcile":
-        if not here.memory_on:
-            return block("Auto memory is off here, so there's nothing to reconcile.")
-        add_context(reconcile.context(root, handoff_file, show_all=[a.lower() for a in args[:1]] == ["all"]))
-    else:
-        block(commands.run(command, args, cwd))
+    action, text = commands.route(command, args, data)
+    if action == "block":
+        block(text)
+    elif action == "context":
+        add_context(text)
 
 
 if __name__ == "__main__":
