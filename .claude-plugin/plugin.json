@@ -15,5 +15,6 @@
     "handoff",
     "sync",
     "hooks"
-  ]
+  ],
+  "types": "./types/index.d.ts"
 }
