@@ -10,7 +10,7 @@ const SAMPLES: [string, CardView, RegExp][] = [
   ["secret", { kind: "saved", card: { ...CARD, secret: true } }, /holds a secret/],
   ["handoff", { kind: "updated", card: HANDOFF }, /^Handoff updated$/],
   ["other branch", { kind: "updated", card: { ...HANDOFF, current: false } }, /Another branch's handoff/],
-  ["no type", { kind: "saved", card: { ...CARD, type: undefined } }, /^ci\.md$/],
+  ["no type", { kind: "saved", card: { ...CARD, type: undefined } }, /^ci$/],
   ["not saved", { kind: "failed", reason: "File has not been read yet." }, /Not saved to memory/],
   ["unreadable", { kind: "unreadable", where: "x.md", reason: "this note is a link" }, /Can't read this note/],
   ["deleted", { kind: "deleted", where: "x.md" }, /deleted by you/],

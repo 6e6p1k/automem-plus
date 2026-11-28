@@ -7,6 +7,8 @@ import { reloadListing } from "./actions";
 import { cardActions, type FormUi } from "./card-form";
 import { firstLine, headline } from "./card-type";
 import { day, renderCard, type Ui } from "./card-view";
+import { plainText } from "./markdown";
+import { syncDetails, syncIndicator } from "./sync-view";
 import { box, text } from "./tw";
 
 export const VIEWER_PANE = "automem-memories";
@@ -55,9 +57,14 @@ const matches = (card: NoteCard, q: string) =>
     s.toLowerCase().includes(q),
   );
 
+const notesCount = (n: number) => `${n} note${n === 1 ? "" : "s"}`;
+
 const newestFirst = (a: Entry, b: Entry) => b.card.updatedAt.localeCompare(a.card.updatedAt);
 
 export const VIEWER_OPENED = "Memory viewer opened.";
+
+// How the viewer was last drawn: tool rows take a docked viewer's width off the surface's.
+export const viewerPlace = { columns: 0, docked: false };
 const NO_SURFACE = "No pane can be drawn here (nothing is attached to draw it); /automem-plus:status shows the same as text.";
 
 // Opens the pane on a fresh read, and says what happened. The pane's own state (view, open groups)
@@ -83,6 +90,8 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
   }).catch(($, e, next) => next(e));
 
   on("ui.render", { component: "Pane", requestId: VIEWER_PANE }, async ($, e) => {
+    viewerPlace.columns = e.props.bodyColumns;
+    viewerPlace.docked = e.props.placement === "dock";
     const ui = $.ui.resolve(e);
     const { Box, Text, Button, Input } = ui;
     const data = await read($, listing);
@@ -109,7 +118,7 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
     if (!data.on) {
       return (
         <Box {...box("flex-col gap-md p-md")}>
-          <Text {...text("text-heading font-semibold")}>🧠 Memory</Text>
+          <Text {...text("text-heading font-semibold")}>Memory</Text>
           <Text {...text("dim")}>{`Nothing to show here: ${data.why}.`}</Text>
           <Button key="refresh" label="↻ Read again" variant="secondary" onPress={() => reloadListing($, true)} />
         </Box>
@@ -123,7 +132,7 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
     const current = data.notes.find((n) => n.card.kind === "handoff" && n.card.current);
     const shown = data.notes.filter((n) => matches(n.card, q) && (searching || n !== current));
 
-    const fullCard = (entry: Entry): RenderElement => {
+    const fullCard = (entry: Entry, fullBody = true): RenderElement => {
       const rowId = `viewer:${entry.card.file}`;
       const mode = open?.rowId === rowId ? open.mode : undefined;
       const { actions, footer } = cardActions($, ui as FormUi, rowId, entry.path, entry.card, mode);
@@ -131,7 +140,7 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
         ui as Ui,
         { kind: "stored", card: entry.card },
         {
-          fullBody: true,
+          fullBody,
           actions,
           footer,
           actionsOnHover: hasPointer,
@@ -160,7 +169,7 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
           ) : (
             <Box {...box("justify-between items-center gap-md pl-md")}>
               <Box {...box("grow min-w-0")}>
-                <Text {...text("dim text-footnote truncate")}>{card.body}</Text>
+                <Text {...text("dim text-footnote truncate")}>{plainText(card.body)}</Text>
               </Box>
               <Box {...box("gap-sm items-center shrink-0")}>
                 {badges.map((b) => (
@@ -260,7 +269,7 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
           >
             {isOpen ? "▾ Handoff, in full" : "▸ Handoff, in full"}
           </Button>
-          {isOpen ? fullCard(entry) : renderCard(ui as Ui, { kind: "stored", card: entry.card })}
+          {fullCard(entry, isOpen)}
         </Box>
       );
     }
@@ -273,65 +282,52 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
       if (dangling.length) lines.push(`MEMORY.md points at notes that are gone: ${dangling.join(", ")}.`);
       if (lines.length === 0) return null;
       return (
-        <Box {...box("flex-col gap-xs")}>
+        <Box {...box("rounded border-warning border-dim px-md py-sm flex-col gap-xs")}>
+          <Text {...text("font-semibold text-footnote")}>Index</Text>
           {lines.map((line) => (
-            <Text key={line} {...text("text-warning text-footnote")}>
-              {`⚠ ${line}`}
-            </Text>
+            <Box key={line} {...box("gap-sm items-start")}>
+              <Text {...text("text-warning text-footnote")}>●</Text>
+              <Box {...box("grow min-w-0")}>
+                <Text {...text("text-footnote")}>{line}</Text>
+              </Box>
+            </Box>
           ))}
         </Box>
       );
     };
 
-    const syncSection = (): RenderElement => {
-      const { sync } = data;
-      const reconcile = async () => {
-        const filled = await $.prompt.fill({ text: "/automem-plus:reconcile" });
-        $.ui.toast(
-          filled.isFilled
-            ? "Press Enter to have Claude reconcile them (one model turn; it proposes before it changes anything)."
-            : "Type /automem-plus:reconcile to have Claude reconcile them.",
-        );
-      };
-      return (
-        <Box {...box("flex-col gap-xs")}>
-          <Text {...text("dim text-caption")}>Sync</Text>
-          <Text {...text("text-footnote")}>{`${sync.on ? "✅" : "⚪"} Sync here: ${sync.on ? "on" : "off"}, ${sync.why}`}</Text>
-          {sync.lines.map((line) => (
-            <Text key={line} {...text("text-footnote")}>
-              {line}
-            </Text>
-          ))}
-          {sync.waiting.length > 0 ? (
-            <Box {...box("justify-between items-center gap-md")}>
-              <Box {...box("grow min-w-0")}>
-                <Text {...text("text-warning text-footnote")}>
-                  {`🔀 ${sync.waiting.length} note${sync.waiting.length === 1 ? "" : "s"} differed between machines: ${sync.waiting
-                    .map((w) => w.file)
-                    .join(", ")}`}
-                </Text>
-              </Box>
-              <Button key="reconcile" label="Reconcile…" variant="secondary" onPress={reconcile} />
-            </Box>
-          ) : null}
-        </Box>
+    const reconcile = async () => {
+      const filled = await $.prompt.fill({ text: "/automem-plus:reconcile" });
+      $.ui.toast(
+        filled.isFilled
+          ? "Press Enter to have Claude reconcile them (one model turn; it proposes before it changes anything)."
+          : "Type /automem-plus:reconcile to have Claude reconcile them.",
       );
     };
+
+    const reconcileButton = <Button key="reconcile" label="Reconcile…" variant="secondary" onPress={reconcile} />;
 
     return (
       <Box {...box("flex-col gap-md p-md")}>
-        <Box {...box("gap-sm items-center")}>
-          <Text {...text("text-heading font-semibold")}>{`🧠 Memory · ${data.project}`}</Text>
-          <Text {...text("dim text-caption")}>
-            {searching ? `${shown.length} of ${data.notes.length} notes` : `${data.notes.length} notes`}
-          </Text>
+        <Box {...box("justify-between items-start gap-md")}>
+          <Box {...box("flex-col gap-xs grow min-w-0")}>
+            <Text {...text("text-heading font-semibold truncate")}>{data.project}</Text>
+            <Text {...text("dim text-caption")}>
+              {searching
+                ? `${shown.length} of ${notesCount(data.notes.length)} match`
+                : `${notesCount(data.notes.length)} in auto memory`}
+            </Text>
+          </Box>
+          {syncIndicator(ui, data.sync, reconcileButton, hasPointer)}
         </Box>
+
+        {hasPointer ? null : syncDetails(ui, data.sync, reconcileButton, "inline")}
 
         <Box {...box("justify-between items-center gap-md")}>
           <Input
             key={`query:${v.searchGen}`}
             placeholder="Search notes"
-            submitLabel="⌕"
+            submitLabel={"🔍\uFE0E"}
             onInput={(value) => void set({ query: value })}
             onSubmit={(value) => void set({ query: value })}
           />
@@ -348,7 +344,7 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
               variant={v.mode === "recent" ? "primary" : "secondary"}
               onPress={() => set({ mode: "recent", limit: PAGE })}
             />
-            <Button key="refresh" label="↻" plain dimColor onPress={() => reloadListing($, true)} />
+            <Button key="refresh" label="↻" variant="secondary" onPress={() => reloadListing($, true)} />
           </Box>
         </Box>
 
@@ -374,7 +370,6 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
           </Box>
         ) : null}
 
-        {syncSection()}
       </Box>
     );
   });

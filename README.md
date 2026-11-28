@@ -132,9 +132,9 @@ Each feature in [`features.json`](features.json) declares up front what "used" m
 
 In the desktop app and the CLI, the plugin's mod adds two things. It's the feature `memory_ui`, judged by the review like the rest.
 
-**A card under each memory write.** When Claude writes or edits one of this project's auto-memory notes, a card under the tool row shows the note: its type, description, body and when it changed. A handoff note's card shows its goal and its next step; an edit of `MEMORY.md` gets one quiet line. A card warns when the note looks like it holds a credential, because sync will never push it.
+**A card under each memory write.** When Claude writes or edits one of this project's auto-memory notes, a card under the tool row shows the note: its type, description, body and when it changed. The body is drawn as markdown, cut to about four rows; the viewer shows it whole. A handoff note's card shows its goal and its next step; an edit of `MEMORY.md` gets one quiet line. A card warns when the note looks like it holds a credential, because sync will never push it.
 
-**Edit and Delete** sit on the card (on hover, with a pointer). Edit changes the description, the type or the body; Delete removes the note and its `MEMORY.md` line. Either one:
+**Add to context, Edit and Delete** sit on the card (on hover, with a pointer). Add to context puts the note's path in your prompt box as an `@`-mention, so Claude Code attaches the note to your message and you only say what to do with it. Edit changes the description, the type or the body; Delete removes the note and its `MEMORY.md` line. Either of those two:
 
 - is refused when the note changed since you opened the form, so you never overwrite something you didn't see;
 - saves the old file under the state folder's `backups/` first;
@@ -147,7 +147,7 @@ In the desktop app and the CLI, the plugin's mod adds two things. It's the featu
 - this branch's handoff, and handoffs whose branch is gone;
 - the notes by type (about you, how you want Claude to work, the project, references) or by date, with search;
 - notes nobody opened in 60 days, notes with no `MEMORY.md` line, and lines that point at a note that's gone;
-- how sync stands here, and notes that differ between machines, with a Reconcile button. It puts `/automem-plus:reconcile` in the prompt box; pressing Enter runs it, which is one model turn.
+- how sync stands, in the top corner: on or off and the last sync, with the details on hover (where the notes go, links to the store's repo and this project's folder in it, what's wrong when the dot is red) or under the header where there's no pointer. When notes differ between machines, a Reconcile button puts `/automem-plus:reconcile` in the prompt box; pressing Enter runs it, which is one model turn.
 
 It shows the project the session is in, and reads the folder again after each turn while it's open.
 

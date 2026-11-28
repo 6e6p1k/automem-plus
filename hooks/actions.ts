@@ -7,7 +7,7 @@ import { atom, read, update, type EngineInterface } from "claude-code";
 import type { Editing, Listing, NoteCard, Override, PendingChange } from "../types";
 import { firstLine, type DeleteResult, type EditResult, type ListResult, type NoteChange } from "./card-type";
 import { readCardNow } from "./load-card";
-import { cardJson } from "./paths";
+import { cardJson, mention, projectInfo } from "./paths";
 
 const overrides = atom(
   { plugin: "automem-plus", key: "overrides" } as const,
@@ -161,6 +161,7 @@ export async function startEditing($: $, rowId: string, path: string, mode: "edi
     return;
   }
   await setOverride($, card.file, { kind: "card", card });
+  await patchListing($, card.file, card); // the viewer's form reads the listing
   await update($, editing, (): Editing => ({ rowId, path, mode }));
 }
 
@@ -217,4 +218,15 @@ export async function deleteNote($: $, path: string, card: NoteCard) {
     return;
   }
   await afterUserChange($, card, "deleted");
+}
+
+// "Add to context": puts the note's path in the prompt box as an @-mention. On send, Claude Code attaches
+// the file itself, as it does any @-mention, so the user sees exactly what goes along.
+export async function addToContext($: $, path: string) {
+  const at = mention(path, (await projectInfo($))?.home ?? "");
+  const box = await $.prompt.read();
+  const before = box.text.slice(0, box.cursor);
+  const lead = before !== "" && !/\s$/.test(before) ? " " : ""; // glued to a word, it isn't a mention
+  const filled = await $.prompt.fill({ text: `${lead}${at} `, mode: "insert" });
+  $.ui.toast(filled.isFilled ? "Added to your message; say what to do with the note." : `Type ${at} in your message to attach the note.`);
 }

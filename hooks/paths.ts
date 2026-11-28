@@ -21,9 +21,9 @@ export async function cardJson<T>($: EngineInterface, args: string[], stdin?: st
 
 // What card.py root says about the session's project: whether the widgets show here, every spelling of
 // its memory folder a tool's path may use, and this branch's handoff note.
-export type ProjectInfo = { on: boolean; why: string; roots: readonly string[]; handoff: string };
+export type ProjectInfo = { on: boolean; why: string; roots: readonly string[]; handoff: string; home: string };
 
-type RootAnswer = { ok: true; on: boolean; why: string; roots?: string[]; handoff?: string };
+type RootAnswer = { ok: true; on: boolean; why: string; roots?: string[]; handoff?: string; home?: string };
 
 let info: Promise<ProjectInfo | undefined> | undefined;
 let askedAt = 0;
@@ -35,7 +35,7 @@ export const RETRY_FAILED_AFTER_MS = 5000;
 async function askInfo($: EngineInterface): Promise<ProjectInfo | undefined> {
   const r = await cardJson<RootAnswer>($, ["root", await $.session.cwd()]);
   if (!r.ok) return undefined;
-  return { on: r.on, why: r.why, roots: r.roots ?? [], handoff: r.handoff ?? "" };
+  return { on: r.on, why: r.why, roots: r.roots ?? [], handoff: r.handoff ?? "", home: r.home ?? "" };
 }
 
 // Asked once; rows drawn while the answer is on its way share it.
@@ -66,3 +66,9 @@ export const notePath = (project: ProjectInfo | undefined, path?: string): strin
 };
 
 export const INDEX_FILE = "MEMORY.md";
+
+// A file as an @-mention, the way Claude Code reads one: ~ for the home folder, quoted when it has a space.
+export const mention = (path: string, home: string) => {
+  const short = home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+  return /\s/.test(short) ? `@"${short}"` : `@${short}`;
+};

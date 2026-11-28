@@ -25,6 +25,12 @@ export type SyncInfo = {
   why: string;
   lines: string[];
   waiting: { file: string; kept: string }[];
+  // The last sync of this project, as sync_status records it; absent before the first.
+  last?: { ts: number; push: string | null; fetched: boolean; conflicts: string[]; skipped: string[] };
+  // Whether the store has a remote to push to; absent where there's no store.
+  remote?: boolean;
+  // Where this project's notes go; absent where there's no store.
+  store?: { path: string; remote: string; web: string; folder: string; folderWeb: string };
 };
 
 export type OpenListing = {

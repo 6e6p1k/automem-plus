@@ -10,6 +10,7 @@ import type {
 } from "claude-code";
 import type { NoteCard } from "../types";
 import { firstLine, headline } from "./card-type";
+import { clampMarkdown, plainText } from "./markdown";
 import { box, text } from "./tw";
 
 export type Ui = {
@@ -33,7 +34,16 @@ export type CardOptions = {
   hoverKey?: string;
   fullBody?: boolean;
   stale?: boolean;
+  // The cells the card's body has across and the surface drawing it, so a short card can cut its
+  // markdown to BODY_ROWS rows; without them the body is drawn as plain text.
+  columns?: number;
+  surface?: string;
 };
+
+export const BODY_ROWS = 4;
+// Border and padding around a card's body, in cells: the terminal draws px-lg as 3 a side; the desktop's
+// steps can be wider, so it counts a little more.
+export const cardChrome = (surface?: string) => (surface === "terminal" ? 8 : 11);
 
 const WHEN = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -125,28 +135,29 @@ export function renderCard(ui: Ui, view: CardView, options: CardOptions = {}): R
     case "updated":
     case "stored": {
       const { card } = view;
-      const { actions, actionsOnHover, footer, hoverKey, fullBody, stale } = options;
+      const { actions, actionsOnHover, footer, hoverKey, fullBody, stale, columns, surface } = options;
       const isHandoff = card.kind === "handoff";
-      const tag = [card.type, card.file].filter(Boolean).join(" · ");
       const meta = [`Updated ${when(card.updatedAt)}`, stale ? "not opened in 60 days" : undefined].filter(
         (part): part is string => Boolean(part),
       );
-      const body =
-        fullBody && Markdown ? (
-          <Markdown text={card.body} />
-        ) : isHandoff && !fullBody ? (
-          card.summary?.next ? (
-            <Text {...text("line-clamp-2")}>{`Next: ${card.summary.next}`}</Text>
-          ) : null
-        ) : card.body ? (
-          <Text {...text(fullBody ? "" : "line-clamp-4")}>{card.body}</Text>
-        ) : null;
+      const short = Markdown && columns !== undefined ? clampMarkdown(card.body, BODY_ROWS, columns - cardChrome(surface), surface ?? "desktop") : undefined;
+      const body = !card.body.trim() ? null : fullBody && Markdown ? (
+        <Markdown text={card.body} />
+      ) : isHandoff && !fullBody ? (
+        card.summary?.next ? (
+          <Text {...text("line-clamp-2")}>{`Next: ${plainText(card.summary.next)}`}</Text>
+        ) : null
+      ) : short && Markdown ? (
+        <Markdown text={short.text} />
+      ) : (
+        <Text {...text(fullBody ? "" : "line-clamp-4")}>{fullBody ? card.body : plainText(card.body)}</Text>
+      );
 
       return (
         <Box
           key={hoverKey}
           {...box(
-            `rounded border-success px-lg py-md flex-col gap-md ${hoverKey ? "border-dim hover:border-bright" : ""}`,
+            `rounded border-success px-lg py-1 flex-col gap-md ${hoverKey ? "border-dim hover:border-bright" : ""}`,
           )}
         >
           <Box {...box("justify-between items-center gap-md")}>
@@ -154,7 +165,9 @@ export function renderCard(ui: Ui, view: CardView, options: CardOptions = {}): R
               <Text {...text("text-success")}>{isHandoff ? "⇄" : "●"}</Text>
               <Text {...text("text-success font-semibold text-footnote")}>{heading(view.kind, card)}</Text>
             </Box>
-            <Text {...text("text-subtle text-caption mono")}>{tag}</Text>
+            <Text {...text("text-subtle text-caption mono")}>
+              {[card.type, card.file.replace(/\.md$/, "")].filter(Boolean).join(" / ")}
+            </Text>
           </Box>
 
           <Box {...box("flex-col gap-xs")}>
@@ -168,7 +181,8 @@ export function renderCard(ui: Ui, view: CardView, options: CardOptions = {}): R
             </Text>
           ) : null}
 
-          <Box {...box("relative justify-between items-center gap-md")}>
+          {/* tall enough for the buttons that appear on hover, so the card doesn't change height */}
+          <Box {...box(`relative justify-between items-end gap-md ${actions && actionsOnHover ? "min-h-2" : ""}`)}>
             <Box {...box("gap-md items-center")}>
               {meta.map((part) => (
                 <Text key={part} {...text("dim text-caption")}>
@@ -178,7 +192,9 @@ export function renderCard(ui: Ui, view: CardView, options: CardOptions = {}): R
             </Box>
             {actions ? (
               <Box
-                {...box(`gap-sm items-center ${actionsOnHover ? "absolute right-0 top-0 bottom-0 hidden hover:flex" : ""}`)}
+                {...box(`gap-sm items-end ${actionsOnHover ? "absolute bottom-0 hidden hover:flex" : ""}`)}
+                // a little into the right padding, so the buttons' gap to the border matches the one below them
+                right={actionsOnHover ? -0.75 : undefined}
               >
                 {actions}
               </Box>
