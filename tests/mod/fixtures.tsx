@@ -1,6 +1,6 @@
 // tests/mod/fixtures.tsx: card.py as the engine beneath the mod would run it, and the shapes it prints.
 
-import type { On } from "claude-code";
+import type { On, RenderSurface } from "claude-code";
 import type { NoteCard, OpenListing } from "../../types";
 
 export const FOLDER = "/config/projects/-work-tally/memory";
@@ -71,7 +71,7 @@ export type Call = { args: readonly string[]; stdin?: string };
 const ROOT = { ok: true, on: true, why: "", roots: [`${FOLDER}/`], handoff: "handoff-main.md", project: "tally", branch: "main" };
 
 // Answers card.py by subcommand and keeps what it was asked.
-export function cardPy(on: On, calls: Call[], answers: Record<string, unknown> = {}) {
+export function cardPy(on: On, calls: Call[], answers: Record<string, unknown> = {}, surfaces: readonly RenderSurface[] = ["desktop"]) {
   on("process.run", (_$, e) => {
     calls.push({ args: e.argv.slice(2), stdin: e.init?.stdin });
     const command = e.argv[2] ?? "";
@@ -92,5 +92,6 @@ export function cardPy(on: On, calls: Call[], answers: Record<string, unknown> =
   });
   on("session.id", () => ({ value: "session-1" }));
   on("session.cwd", () => ({ value: "/work/tally" }));
+  on("session.surfaces", () => ({ value: surfaces }));
   on("ui.toast", () => ({ value: undefined }));
 }
