@@ -1,6 +1,7 @@
 import { expect, mock, test } from "claude-code/testing";
+import { mention } from "../../hooks/paths";
 import { indexChange } from "../../hooks/tool-row";
-import { cardPy, FOLDER, PATH, type Call } from "./fixtures";
+import { CARD as CARD_FIXTURE, cardPy, FOLDER, PATH, promptBox, type Call } from "./fixtures";
 
 const TYPED = { wait: false, origin: { kind: "composer" } } as const;
 
@@ -38,7 +39,7 @@ test("a note's card offers Edit, saves through card.py and tells Claude once, on
   expect(await ui.find({ type: "Text", text: /engine row/ })).toBeDefined();
   expect(await ui.find({ type: "Text", text: /Saved to memory/ })).toBeDefined();
   expect(await ui.find({ type: "Text", text: /^CI only runs on Fridays$/ })).toBeDefined();
-  expect(await ui.find({ type: "Text", text: /project · ci\.md/ })).toBeDefined();
+  expect(await ui.find({ type: "Text", text: /^project \/ ci$/ })).toBeDefined();
 
   await ui.press({ key: "edit:toolu_1" });
   await ui.input({ key: "description:toolu_1", text: "CI runs on Mondays", kind: "change" });
@@ -111,4 +112,40 @@ test("where the widgets are off, rows are the engine's alone", async ($, on) => 
 test("indexChange counts what an Edit adds and removes", () => {
   expect(indexChange("Edit", { old_string: "a\nb", new_string: "a\nc\nd" })).toEqual({ kind: "index", added: ["c", "d"], removed: 1 });
   expect(indexChange("Write", { content: "a\n\nb\n" })).toEqual({ kind: "index", added: [], removed: 0, lines: 2 });
+});
+
+test("Add to context puts the note's path in the prompt box as an @-mention", async ($, on) => {
+  cardPy(on, [], { root: { ok: true, on: true, why: "", roots: [`${FOLDER}/`], handoff: "handoff-main.md", home: "/config" } });
+  engineRow(on);
+  mock.store(on);
+  const filled: string[] = [];
+  on("prompt.fill", (_$, e) => {
+    filled.push(e.text);
+    return { isFilled: true };
+  });
+  const ui = await $.ui.mount({ ...ROW, surface: "desktop" });
+  await ui.press({ key: "attach:toolu_1" });
+  Object.assign(promptBox, { text: "make it shorter", cursor: 15 });
+  await ui.press({ key: "attach:toolu_1" });
+  Object.assign(promptBox, { text: "", cursor: 0 });
+  expect(filled).toEqual(["@~/projects/-work-tally/memory/ci.md ", " @~/projects/-work-tally/memory/ci.md "]);
+  await ui.unmount();
+});
+
+test("a mention is quoted when the path has a space, and keeps a path outside home whole", () => {
+  expect(mention("/Users/me/My Notes/a.md", "/Users/me")).toBe('@"~/My Notes/a.md"');
+  expect(mention("/srv/memory/a.md", "/Users/me")).toBe("@/srv/memory/a.md");
+});
+
+test("a card's width is capped, so a wide window doesn't let a long body run past four rows", async ($, on) => {
+  const long = { ...CARD_FIXTURE, body: "word ".repeat(200).trim() };
+  cardPy(on, [], { read: long });
+  engineRow(on);
+  mock.store(on);
+  const ui = await $.ui.mount({ ...ROW, surface: "terminal", viewport: { columns: 400, rows: 50 } } as never);
+  const shown = (await ui.find({ type: "Markdown" }))?.text ?? "";
+  // capped at 110 - 4 - 8 = 98 cells: four rows of "word " hold at most 4 * 20 words
+  expect(shown.endsWith("…")).toBe(true);
+  expect(shown.split(" ").length).toBeLessThanOrEqual(80);
+  await ui.unmount();
 });

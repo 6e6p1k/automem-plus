@@ -1,6 +1,6 @@
 // hooks/tool-row.tsx: a card under every Write or Edit of this project's auto-memory notes.
 
-import { atom, read, type Register } from "claude-code";
+import { atom, read, type EngineInterface, type Register } from "claude-code";
 import type { Editing, Override } from "../types";
 import { afterModelWrite } from "./actions";
 import { cardActions, type FormUi } from "./card-form";
@@ -8,6 +8,7 @@ import { renderCard, type CardView } from "./card-view";
 import { loadCard } from "./load-card";
 import { INDEX_FILE, notePath, projectInfo } from "./paths";
 import { box } from "./tw";
+import { VIEWER_PANE, viewerPlace } from "./viewer";
 
 const overrides = atom(
   { plugin: "automem-plus", key: "overrides" } as const,
@@ -31,6 +32,22 @@ export function indexChange(tool: string, input: WriteInput): Extract<CardView, 
     added: after.filter((l) => !before.has(l)),
     removed: [...before].filter((l) => !kept.has(l)).length,
   };
+}
+
+// The cells a card under a tool row has across. The viewport is the whole surface: a docked viewer takes
+// its width off, and the rest is capped, since a pane another plugin docks can't be seen from here and a
+// transcript is seldom wider than this. The row sits indented a few cells more than the card's chrome.
+export const MAX_TRANSCRIPT_COLUMNS = 110;
+
+async function transcriptColumns($: EngineInterface, viewport?: number): Promise<number> {
+  let columns = viewport ?? 80;
+  try {
+    const shown = (await $.ui.panes()).some((p) => p.id === VIEWER_PANE && p.isShown);
+    if (shown && viewerPlace.docked) columns -= viewerPlace.columns + 2;
+  } catch {
+    // no surface to ask: nothing is docked
+  }
+  return Math.min(columns, MAX_TRANSCRIPT_COLUMNS) - 4;
 }
 
 // Whether a row said "saved" or "updated" when it was first drawn, so a later hand edit doesn't flip it.
@@ -93,6 +110,9 @@ export const registerToolRow = (on: Parameters<Register>[0]) => {
       const mode = open?.rowId === tool_use_id ? open.mode : undefined;
       const { actions, footer } = cardActions($, ui as FormUi, tool_use_id, path, view.card, mode);
       options = { actions, footer, actionsOnHover: e.surface === "desktop" || e.surface === "vscode" };
+    }
+    if (view.kind === "saved" || view.kind === "updated") {
+      options = { ...options, surface: e.surface, columns: await transcriptColumns($, e.viewport?.columns) };
     }
 
     return (

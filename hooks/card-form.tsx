@@ -11,7 +11,7 @@ import type {
   TextProps,
 } from "claude-code";
 import type { NoteCard } from "../types";
-import { changeNote, closeEditing, deleteNote, startEditing } from "./actions";
+import { addToContext, changeNote, closeEditing, deleteNote, startEditing } from "./actions";
 import { TYPES, type NoteChange } from "./card-type";
 import { box, text } from "./tw";
 
@@ -114,8 +114,9 @@ export function cardActions(
   return {
     actions: (
       <Box {...box("gap-sm items-center")}>
-        <Button key={key("edit")} label="Edit" plain dimColor onPress={() => open("edit")} />
-        <Button key={key("delete")} label="Delete" plain dimColor onPress={() => open("confirm-delete")} />
+        <Button key={key("attach")} label="Add to context" variant="secondary" onPress={() => addToContext($, path)} />
+        <Button key={key("edit")} label="Edit" variant="secondary" onPress={() => open("edit")} />
+        <Button key={key("delete")} label="Delete" variant="secondary" onPress={() => open("confirm-delete")} />
       </Box>
     ),
   };

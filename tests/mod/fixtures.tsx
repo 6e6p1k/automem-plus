@@ -63,8 +63,20 @@ export const LISTING: OpenListing = {
     why: "the repo owner me is yours",
     lines: ["✅ Last sync: 2026-11-28 09:00, pushed"],
     waiting: [{ file: "ci.md", kept: "local" }],
+    last: { ts: 1795856400, push: "pushed", fetched: true, conflicts: [], skipped: [] },
+    remote: true,
+    store: {
+      path: "~/.claude/memory-store",
+      remote: "git@github.com:me/memory-store.git",
+      web: "https://github.com/me/memory-store",
+      folder: "github.com__someone__tally",
+      folderWeb: "https://github.com/me/memory-store/tree/main/github.com__someone__tally",
+    },
   },
 };
+
+// What the prompt box holds when the mod reads it; a test sets it and puts it back.
+export const promptBox = { text: "", cursor: 0 };
 
 export type Call = { args: readonly string[]; stdin?: string };
 
@@ -93,5 +105,6 @@ export function cardPy(on: On, calls: Call[], answers: Record<string, unknown> =
   on("session.id", () => ({ value: "session-1" }));
   on("session.cwd", () => ({ value: "/work/tally" }));
   on("session.surfaces", () => ({ value: surfaces }));
+  on("prompt.read", () => ({ value: { ...promptBox } }));
   on("ui.toast", () => ({ value: undefined }));
 }
