@@ -92,6 +92,12 @@ def merge_upstream(report):
     return True
 
 
+def unpushed():
+    """How many store commits its remote doesn't have yet, or None when there's no upstream to compare."""
+    out = gitrepo.git("rev-list", "--count", "@{u}..HEAD", cwd=state.store_dir(), timeout=10)
+    return int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip().isdigit() else None
+
+
 def push(report):
     """'pushed', 'pushed after merge', 'conflict' (the merge couldn't be settled), or 'push failed'."""
     store_path = state.store_dir()

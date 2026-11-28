@@ -183,3 +183,16 @@ def test_lock_works_without_fcntl(env, monkeypatch):
     os.utime(first.path, (old, old))
     assert first.acquire()
     first.release()
+
+
+def test_a_sync_that_doesnt_push_says_up_to_date_when_nothing_waits(machines):
+    from automem import status
+
+    a = machines("a")
+    a.use().write("ci.md", "CI on Fridays\n")
+    assert a.sync().push == "pushed"
+    quiet = sync.run(a.repo, push_now=False, lock_wait=1)  # the session-start sync, with nothing new
+    assert quiet.push == "up to date" and status.project_sync(a.repo)["problem"] == ""
+    a.write("deploy.md", "Deploy to orchid\n")
+    waiting = sync.run(a.repo, push_now=False, lock_wait=1)  # something new, committed and not pushed
+    assert waiting.push is None and status.project_sync(a.repo)["problem"] == "Not pushed yet"
