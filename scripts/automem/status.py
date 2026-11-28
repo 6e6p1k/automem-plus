@@ -26,14 +26,24 @@ PUSH_TEXT = {
 }
 
 
-def sync_lines(label, record):
-    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(record.get("ts", 0)))
+# The short label the viewer's sync indicator shows for a push that went wrong.
+PUSH_PROBLEM = {"push failed": "Push failed", "conflict": "Merge failed", "commit failed": "Commit failed"}
+
+
+def push_result(record, has_remote=None):
+    """(mark, words) for what became of a sync: pushed, saved locally, failed, the remote unreachable."""
     mark, result = PUSH_TEXT.get(record.get("push"), (WARN, str(record.get("push"))))
-    if record.get("push") is None and not store.has_remote():
+    if record.get("push") is None and not (store.has_remote() if has_remote is None else has_remote):
         # nothing to push to: the commit in the local store is the whole job
         mark, result = OK, "saved in the local store (it has no remote)"
     if record.get("fetched") is False:
         mark, result = WARN, result + "; the remote couldn't be reached"
+    return mark, result
+
+
+def sync_lines(label, record):
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(record.get("ts", 0)))
+    mark, result = push_result(record)
     lines = [f"{mark} {label}: {when}, {result}"]
     if record.get("conflicts"):
         lines.append(
@@ -64,6 +74,42 @@ def rules_line(latest):
     return f"{OK} Promoted rules: {where}, synced through the store with every sync{kept}"
 
 
+def project_sync(root):
+    """How this project's sync stands, as /automem-plus:status and the viewer both show it: on or off and
+    why, its last sync (its own record; the machine's latest when that was this project; else the merge
+    base, which every sync rewrites), the notes waiting for reconcile, and the one problem worth a red
+    dot, worst first. `record` is the raw last sync, for the status lines."""
+    latest = jsonfile.read_json(os.path.join(state.state_dir(), "sync_status.json"), {}) or {}
+    on, why = store.sync_status(root) if gitrepo.repo_root(root) else (False, "this folder isn't a git repo")
+    rid = gitrepo.repo_hash(root)
+    record = jsonfile.read_json(sync.status_path(rid), {}) or (latest if latest.get("repo") == rid else {})
+    key = gitrepo.remote_key(root)
+    base_file = merge.base_path(key, claudecode.memory_dir(root)) if key else ""
+    waiting = sorted({entry["file"] for entry in reconcile.unreconciled(root)})
+    remote = store.has_remote() if on and record and record.get("push") is None else None
+    last = None
+    if record:
+        last = {
+            "ts": record.get("ts", 0),
+            "says": push_result(record, remote)[1],
+            "conflicts": record.get("conflicts") or [],
+            "skipped": record.get("skipped") or [],
+        }
+    elif os.path.exists(base_file):  # synced before per-project records existed
+        last = {"ts": round(os.path.getmtime(base_file)), "says": "synced", "conflicts": [], "skipped": []}
+    problem = ""
+    if on:
+        if waiting:
+            problem = f"{len(waiting)} to reconcile"
+        elif last is None:
+            problem = "Not synced yet"
+        elif record.get("fetched") is False:
+            problem = "Store unreachable"
+        elif record:
+            problem = PUSH_PROBLEM.get(record.get("push"), "") or ("Not pushed yet" if remote else "")
+    return {"on": on, "why": why, "problem": problem, "last": last, "waiting": waiting, "record": record}
+
+
 def describe(root=None, handoff_file=None):
     """/automem-plus:status: is it working here? Everything that otherwise fails silently. One line per
     thing, each starting with a mark, so it reads at a glance without markup or columns.
@@ -91,22 +137,18 @@ def describe(root=None, handoff_file=None):
                 if os.path.exists(path)
                 else f"{IDLE} Handoff: none yet (/automem-plus:handoff writes {handoff_file})"
             )
-        on, why = store.sync_status(root) if gitrepo.repo_root(root) else (False, "this folder isn't a git repo")
-        lines.append(f"{OK if on else IDLE} Sync here: {'on' if on else 'off'}, {why}")
-        mine = jsonfile.read_json(sync.status_path(rid), {}) or (latest if latest.get("repo") == rid else {})
-        key = gitrepo.remote_key(root)
-        base_file = merge.base_path(key, claudecode.memory_dir(root)) if key else ""
-        own = bool(mine) or os.path.exists(base_file)
-        if mine:
-            lines += sync_lines("Last sync of this project", mine)
-        elif os.path.exists(
-            base_file
-        ):  # synced before per-project records existed: the merge base_file is rewritten every sync
-            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(base_file)))
+        here = project_sync(root)
+        on = here["on"]
+        lines.append(f"{OK if on else IDLE} Sync here: {'on' if on else 'off'}, {here['why']}")
+        own = here["last"] is not None
+        if here["record"]:
+            lines += sync_lines("Last sync of this project", here["record"])
+        elif own:  # synced before per-project records existed: the merge base is rewritten every sync
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(here["last"]["ts"]))
             lines.append(f"{OK} Last sync of this project: {when}")
         elif on:
             lines.append(f"{IDLE} This project hasn't synced yet; it does at the next session start.")
-        waiting = len({entry["file"] for entry in reconcile.unreconciled(root)})
+        waiting = len(here["waiting"])
         if waiting:
             lines.append(
                 f"{WARN} Waiting for reconcile: {waiting} note{'' if waiting == 1 else 's'} differed between "

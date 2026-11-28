@@ -160,32 +160,15 @@ def index_health(folder, rels):
 
 
 def sync_info(project):
-    from automem import jsonfile, reconcile, store, sync
+    """How sync stands for the viewer: status.project_sync without the raw record, and where the notes go."""
+    from automem import status, store
 
     if not project.is_git:
-        return {"on": False, "why": "this folder isn't a git repo", "waiting": []}
-    on, why = store.sync_status(project.root)
-    rid = gitrepo.repo_hash(project.root)
-    mine = jsonfile.read_json(sync.status_path(rid), {}) or {}
-    waiting = {}
-    for entry in reconcile.unreconciled(project.root):
-        waiting[entry["file"]] = entry.get("kept", "")
-    out = {
-        "on": on,
-        "why": why,
-        "waiting": [{"file": f, "kept": k} for f, k in sorted(waiting.items())],
-    }
-    if mine:
-        out["last"] = {
-            "ts": mine.get("ts", 0),
-            "push": mine.get("push"),
-            "fetched": mine.get("fetched") is not False,
-            "conflicts": mine.get("conflicts") or [],
-            "skipped": mine.get("skipped") or [],
-        }
+        return {"on": False, "why": "this folder isn't a git repo", "problem": "", "last": None, "waiting": []}
+    out = status.project_sync(project.root)
+    del out["record"]
     if store.store_ready():
         out["store"] = store_place(project.root)
-        out["remote"] = bool(out["store"]["remote"])
     return out
 
 

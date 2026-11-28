@@ -58,3 +58,15 @@ def test_ago():
         "1 day ago",
         "3 days ago",
     ]
+
+
+def test_status_and_the_viewer_read_sync_from_one_summary(machines):
+    a, b, _ = two_machines_that_wrote_the_same_note(machines)
+    b.use()
+    here = status.project_sync(b.repo)
+    assert here["on"] and here["problem"] == "1 to reconcile" and here["waiting"] == ["ci.md"]
+    assert here["last"]["says"] == status.push_result(here["record"])[1] and "ci.md" in here["last"]["conflicts"]
+    os.remove(sync.status_path(gitrepo.repo_hash(b.repo)))
+    jsonfile.write_json(os.path.join(state.state_dir(), "sync_status.json"), {"ts": 1, "repo": "x", "push": "pushed"})
+    base_only = status.project_sync(b.repo)  # synced before per-project records: the merge base says when
+    assert base_only["record"] == {} and base_only["last"]["says"] == "synced"

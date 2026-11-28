@@ -8,44 +8,16 @@ import { box, text } from "./tw";
 
 type Ui = CardUi & { Link?: ElementConstructor<LinkProps> };
 
-// What a sync's push result means: a short label when it's a problem, and the words for the details.
-const PUSH: Record<string, { problem?: string; says: string }> = {
-  pushed: { says: "pushed" },
-  "pushed after merge": { says: "pushed after merging another machine's changes" },
-  "push failed": { problem: "Push failed", says: "the push failed; the next sync retries" },
-  conflict: { problem: "Merge failed", says: "the store's remote couldn't be merged" },
-  "commit failed": { problem: "Commit failed", says: "the commit to the store failed" },
-};
-
-// What's wrong with sync while it's on, worst first; undefined when it's on and fine, or off.
-export function syncProblem(sync: SyncInfo): string | undefined {
-  if (!sync.on) return undefined;
-  if (sync.waiting.length) return `${sync.waiting.length} to reconcile`;
-  const last = sync.last;
-  if (!last) return "Not synced yet";
-  if (!last.fetched) return "Store unreachable";
-  if (last.push === null) return sync.remote ? "Not pushed yet" : undefined;
-  return PUSH[last.push]?.problem;
-}
-
-// The last sync in words: when, and what became of it.
+// The last sync in words: when, and what became of it (card.py words it, as /automem-plus:status does).
 export function lastSyncText(sync: SyncInfo): string | undefined {
-  const last = sync.last;
-  if (!last) return undefined;
-  const result =
-    last.push === null
-      ? sync.remote
-        ? "committed to the store, not pushed yet"
-        : "saved in the local store (it has no remote)"
-      : (PUSH[last.push]?.says ?? last.push);
-  return `Last sync ${whenTs(last.ts)}, ${result}${last.fetched ? "" : "; the remote couldn't be reached"}`;
+  return sync.last ? `Last sync ${whenTs(sync.last.ts)}, ${sync.last.says}` : undefined;
 }
 
 // The viewer's top-right corner, on two lines: a green or red dot with "Sync ON" or "Sync OFF", then when
 // it last synced. Green is on and fine; anything else is red, and the details card says why.
 export function syncIndicator(ui: Ui, sync: SyncInfo, reconcile: RenderElement, hasPointer: boolean): RenderElement {
   const { Box, Text } = ui;
-  const fine = sync.on && syncProblem(sync) === undefined;
+  const fine = sync.on && !sync.problem;
   const when = sync.last ? whenTs(sync.last.ts) : "never";
   return (
     <Box key="sync-indicator" {...box("relative flex-col items-end shrink-0")}>
@@ -65,7 +37,7 @@ export function syncIndicator(ui: Ui, sync: SyncInfo, reconcile: RenderElement, 
 // up). Without one (the terminal, the phones), the viewer draws them in the flow under the header.
 export function syncDetails(ui: Ui, sync: SyncInfo, reconcile: RenderElement, place: "hover" | "inline"): RenderElement {
   const { Box, Text, Link } = ui;
-  const problem = syncProblem(sync);
+  const problem = sync.problem;
   const where = sync.store;
   const last = lastSyncText(sync);
   const link = (href: string, label: string) =>
@@ -82,7 +54,7 @@ export function syncDetails(ui: Ui, sync: SyncInfo, reconcile: RenderElement, pl
       {sync.waiting.length > 0 ? (
         <Box {...box("flex-col gap-xs")}>
           <Text {...text("text-footnote")}>
-            {`${sync.waiting.map((w) => w.file).join(", ")} differ${sync.waiting.length === 1 ? "s" : ""} between machines; both copies are kept.`}
+            {`${sync.waiting.join(", ")} differ${sync.waiting.length === 1 ? "s" : ""} between machines; both copies are kept.`}
           </Text>
           <Box {...box("justify-start")}>{reconcile}</Box>
         </Box>
