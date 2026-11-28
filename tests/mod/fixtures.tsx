@@ -57,11 +57,11 @@ export const LISTING: OpenListing = {
   problems: [],
   index: { exists: true, missing: ["key.md"], dangling: ["gone.md"] },
   stale: ["terse.md"],
+  staleDays: 60,
   orphaned: ["handoff-old-branch.md"],
   sync: {
     on: true,
     why: "the repo owner me is yours",
-    lines: ["✅ Last sync: 2026-11-28 09:00, pushed"],
     waiting: [{ file: "ci.md", kept: "local" }],
     last: { ts: 1795856400, push: "pushed", fetched: true, conflicts: [], skipped: [] },
     remote: true,

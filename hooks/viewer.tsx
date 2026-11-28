@@ -3,10 +3,10 @@
 
 import { atom, read, update, type EngineInterface, type Register, type RenderElement } from "claude-code";
 import type { Editing, Listing, NoteCard, OpenListing, Viewer } from "../types";
-import { reloadListing } from "./actions";
+import { reloadIfStale, reloadListing } from "./actions";
 import { cardActions, type FormUi } from "./card-form";
 import { firstLine, headline } from "./card-type";
-import { day, renderCard, type Ui } from "./card-view";
+import { day, hasPointer, renderCard, type Ui } from "./card-view";
 import { plainText } from "./markdown";
 import { syncDetails, syncIndicator } from "./sync-view";
 import { box, text } from "./tw";
@@ -51,11 +51,22 @@ const groupOf = (card: NoteCard) =>
 
 const groupName = (group: string) => GROUPS.find(([g]) => g === group)?.[1] ?? group;
 
-const matches = (card: NoteCard, q: string) =>
-  q === "" ||
-  [card.description, card.name, card.body, card.file, card.type ?? "", groupName(groupOf(card))].some((s) =>
-    s.toLowerCase().includes(q),
-  );
+// What a search looks through, lower-cased once per card rather than on every keystroke.
+const searchText = new WeakMap<NoteCard, string>();
+const matches = (card: NoteCard, q: string) => {
+  if (q === "") return true;
+  let haystack = searchText.get(card);
+  if (haystack === undefined) {
+    haystack = [card.description, card.name, card.body, card.file, card.type ?? "", groupName(groupOf(card))]
+      .join("\n")
+      .toLowerCase();
+    searchText.set(card, haystack);
+  }
+  return haystack.includes(q);
+};
+
+// A preview row shows one line: the start of the note is all it needs to strip.
+const PREVIEW_CHARS = 400;
 
 const notesCount = (n: number) => `${n} note${n === 1 ? "" : "s"}`;
 
@@ -92,12 +103,13 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
   on("ui.render", { component: "Pane", requestId: VIEWER_PANE }, async ($, e) => {
     viewerPlace.columns = e.props.bodyColumns;
     viewerPlace.docked = e.props.placement === "dock";
+    reloadIfStale($);
     const ui = $.ui.resolve(e);
     const { Box, Text, Button, Input } = ui;
     const data = await read($, listing);
     const v = await read($, viewer);
     const open = await read($, editing);
-    const hasPointer = e.surface === "desktop" || e.surface === "vscode";
+    const pointer = hasPointer(e.surface);
     const set = (change: Partial<Viewer>) => update($, viewer, (old): Viewer => ({ ...old, ...change }));
     const toggleGroup = (group: string) =>
       update($, viewer, (old): Viewer => ({
@@ -143,9 +155,9 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
           fullBody,
           actions,
           footer,
-          actionsOnHover: hasPointer,
+          actionsOnHover: pointer,
           hoverKey: `card:${rowId}`,
-          stale: stale.has(entry.card.file),
+          staleDays: stale.has(entry.card.file) ? data.staleDays : undefined,
         },
       );
     };
@@ -154,7 +166,7 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
       const { card } = entry;
       const isOpen = v.openNote === card.file;
       const badges = [
-        stale.has(card.file) ? { text: "not opened in 60 days", tone: "dim" } : undefined,
+        stale.has(card.file) ? { text: `not opened in ${data.staleDays} days`, tone: "dim" } : undefined,
         card.secret ? { text: "won't sync: secret?", tone: "text-warning" } : undefined,
         unindexed.has(card.file) ? { text: "no index line", tone: "text-warning" } : undefined,
       ].filter((b): b is { text: string; tone: string } => b !== undefined);
@@ -169,7 +181,7 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
           ) : (
             <Box {...box("justify-between items-center gap-md pl-md")}>
               <Box {...box("grow min-w-0")}>
-                <Text {...text("dim text-footnote truncate")}>{plainText(card.body)}</Text>
+                <Text {...text("dim text-footnote truncate")}>{plainText(card.body.slice(0, PREVIEW_CHARS))}</Text>
               </Box>
               <Box {...box("gap-sm items-center shrink-0")}>
                 {badges.map((b) => (
@@ -318,10 +330,10 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
                 : `${notesCount(data.notes.length)} in auto memory`}
             </Text>
           </Box>
-          {syncIndicator(ui, data.sync, reconcileButton, hasPointer)}
+          {syncIndicator(ui, data.sync, reconcileButton, pointer)}
         </Box>
 
-        {hasPointer ? null : syncDetails(ui, data.sync, reconcileButton, "inline")}
+        {pointer ? null : syncDetails(ui, data.sync, reconcileButton, "inline")}
 
         <Box {...box("justify-between items-center gap-md")}>
           <Input

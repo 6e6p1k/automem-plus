@@ -12,7 +12,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from automem import claudecode, commands, constants, gitrepo, handoff, reconcile, session, state, usage  # noqa: E402
+# Every prompt runs this hook and almost none is a command: only what tells them apart is imported here,
+# the rest once a command is found.
+from automem import claudecode, constants, state  # noqa: E402
 
 
 def block(text):
@@ -54,6 +56,8 @@ def main():
     command, args = parsed
     if command == "memories" and data.get("prompt", "").lstrip().startswith("/"):
         return  # the mod's command.run hook answers it; without the mod, the skill tells Claude to say so
+    from automem import commands, gitrepo, handoff, reconcile, session, usage
+
     cwd = session.start_dir(data)
     root, is_git = gitrepo.project_root(cwd)
     handoff_file = handoff.handoff_name(gitrepo.branch(cwd) if is_git else None)

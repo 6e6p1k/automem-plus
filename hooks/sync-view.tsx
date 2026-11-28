@@ -1,52 +1,32 @@
 // hooks/sync-view.tsx: how sync stands, for the viewer's top-right corner: a two-line indicator, and its
 // details (where the notes go, what's wrong, Reconcile) on hover, or under the header where there's no pointer.
 
-import type { BoxProps, ElementConstructor, LinkProps, RenderElement, TextProps } from "claude-code";
+import type { ElementConstructor, LinkProps, RenderElement } from "claude-code";
 import type { SyncInfo } from "../types";
+import { whenTs, type Ui as CardUi } from "./card-view";
 import { box, text } from "./tw";
 
-type Ui = { Box: ElementConstructor<BoxProps>; Text: ElementConstructor<TextProps>; Link?: ElementConstructor<LinkProps> };
+type Ui = CardUi & { Link?: ElementConstructor<LinkProps> };
 
-
-export type Tone = "success" | "warning" | "inactive";
-export type Badge = { tone: Tone; label: string };
-
-const TIME = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
-const DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
-const WHEN = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-
-// "12:00" today, "27 Nov" before.
-export function shortWhen(ts: number, now = Date.now()): string {
-  const d = new Date(ts * 1000);
-  return d.toDateString() === new Date(now).toDateString() ? TIME.format(d) : DATE.format(d);
-}
-
-const FAILED: Record<string, string> = {
-  "push failed": "Push failed",
-  conflict: "Merge failed",
-  "commit failed": "Commit failed",
+// What a sync's push result means: a short label when it's a problem, and the words for the details.
+const PUSH: Record<string, { problem?: string; says: string }> = {
+  pushed: { says: "pushed" },
+  "pushed after merge": { says: "pushed after merging another machine's changes" },
+  "push failed": { problem: "Push failed", says: "the push failed; the next sync retries" },
+  conflict: { problem: "Merge failed", says: "the store's remote couldn't be merged" },
+  "commit failed": { problem: "Commit failed", says: "the commit to the store failed" },
 };
 
-// The one-glance state, worst first: off, waiting for reconcile, never synced, a failure, then fine.
-export function syncBadge(sync: SyncInfo, now = Date.now()): Badge {
-  if (!sync.on) return { tone: "inactive", label: "Sync off" };
-  if (sync.waiting.length) return { tone: "warning", label: `${sync.waiting.length} to reconcile` };
+// What's wrong with sync while it's on, worst first; undefined when it's on and fine, or off.
+export function syncProblem(sync: SyncInfo): string | undefined {
+  if (!sync.on) return undefined;
+  if (sync.waiting.length) return `${sync.waiting.length} to reconcile`;
   const last = sync.last;
-  if (!last) return { tone: "inactive", label: "Not synced yet" };
-  if (!last.fetched) return { tone: "warning", label: "Store unreachable" };
-  const failed = last.push ? FAILED[last.push] : undefined;
-  if (failed) return { tone: "warning", label: failed };
-  if (last.push === null && sync.remote) return { tone: "inactive", label: "Not pushed yet" };
-  return { tone: "success", label: `Synced ${shortWhen(last.ts, now)}` };
+  if (!last) return "Not synced yet";
+  if (!last.fetched) return "Store unreachable";
+  if (last.push === null) return sync.remote ? "Not pushed yet" : undefined;
+  return PUSH[last.push]?.problem;
 }
-
-const PUSHED: Record<string, string> = {
-  pushed: "pushed",
-  "pushed after merge": "pushed after merging another machine's changes",
-  "push failed": "the push failed; the next sync retries",
-  conflict: "the store's remote couldn't be merged",
-  "commit failed": "the commit to the store failed",
-};
 
 // The last sync in words: when, and what became of it.
 export function lastSyncText(sync: SyncInfo): string | undefined {
@@ -57,16 +37,16 @@ export function lastSyncText(sync: SyncInfo): string | undefined {
       ? sync.remote
         ? "committed to the store, not pushed yet"
         : "saved in the local store (it has no remote)"
-      : (PUSHED[last.push] ?? last.push);
-  return `Last sync ${WHEN.format(new Date(last.ts * 1000))}, ${result}${last.fetched ? "" : "; the remote couldn't be reached"}`;
+      : (PUSH[last.push]?.says ?? last.push);
+  return `Last sync ${whenTs(last.ts)}, ${result}${last.fetched ? "" : "; the remote couldn't be reached"}`;
 }
 
 // The viewer's top-right corner, on two lines: a green or red dot with "Sync ON" or "Sync OFF", then when
 // it last synced. Green is on and fine; anything else is red, and the details card says why.
 export function syncIndicator(ui: Ui, sync: SyncInfo, reconcile: RenderElement, hasPointer: boolean): RenderElement {
   const { Box, Text } = ui;
-  const fine = sync.on && syncBadge(sync).tone === "success";
-  const when = sync.last ? WHEN.format(new Date(sync.last.ts * 1000)) : "never";
+  const fine = sync.on && syncProblem(sync) === undefined;
+  const when = sync.last ? whenTs(sync.last.ts) : "never";
   return (
     <Box key="sync-indicator" {...box("relative flex-col items-end shrink-0")}>
       <Box {...box("gap-xs items-center")}>
@@ -85,7 +65,7 @@ export function syncIndicator(ui: Ui, sync: SyncInfo, reconcile: RenderElement, 
 // up). Without one (the terminal, the phones), the viewer draws them in the flow under the header.
 export function syncDetails(ui: Ui, sync: SyncInfo, reconcile: RenderElement, place: "hover" | "inline"): RenderElement {
   const { Box, Text, Link } = ui;
-  const badge = syncBadge(sync);
+  const problem = syncProblem(sync);
   const where = sync.store;
   const last = lastSyncText(sync);
   const link = (href: string, label: string) =>
@@ -98,9 +78,7 @@ export function syncDetails(ui: Ui, sync: SyncInfo, reconcile: RenderElement, pl
           : "rounded border-inactive border-dim px-md py-sm flex-col gap-sm",
       )}
     >
-      {sync.on && badge.tone !== "success" ? (
-        <Text {...text("text-error text-footnote font-semibold")}>{badge.label}</Text>
-      ) : null}
+      {problem ? <Text {...text("text-error text-footnote font-semibold")}>{problem}</Text> : null}
       {sync.waiting.length > 0 ? (
         <Box {...box("flex-col gap-xs")}>
           <Text {...text("text-footnote")}>

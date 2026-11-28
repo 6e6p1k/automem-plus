@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """What the plugin's mod (hooks/register.tsx) asks about auto memory; every answer is one JSON line.
 
-    card.py root <cwd>                 {"ok", "on", "why", "roots", "handoff", "project", "branch"}: whether the
-                                       widgets show here, and every spelling of this project's memory folder
+    card.py root <cwd>                 {"ok", "on", "why", "roots", "handoff", "home"}: whether the widgets
+                                       show here, every spelling of this project's memory folder, and home
     card.py read <cwd> <path>          one note as a card, or {"ok": false, "reason"}
     card.py list <cwd> [--opened]      everything the viewer shows; --opened logs that the user opened it
     card.py change <cwd> <path>        stdin {"description"?, "body"?, "type"?, "expected"?}: the user's edit

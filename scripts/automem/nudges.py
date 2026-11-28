@@ -51,12 +51,15 @@ def version_line(session_state):
 
 def review_line():
     """Once a month, when there is enough in the usage log to judge by."""
+    path = os.path.join(state.state_dir(), "review.json")
+    seen = jsonfile.read_json(path, {}) or {}
+    last = max(seen.get("reviewed", 0), seen.get("nudged", 0))
+    if last and time.time() - last < constants.REVIEW_NUDGE_AFTER_DAYS * constants.DAY:
+        return None  # decided without reading the usage log, which every turn would otherwise parse
     events = usage.read_usage()
     if len(events) < constants.REVIEW_NUDGE_MIN_EVENTS:
         return None
-    path = os.path.join(state.state_dir(), "review.json")
-    seen = jsonfile.read_json(path, {}) or {}
-    since = max(seen.get("reviewed", 0), seen.get("nudged", 0)) or events[0].get("ts", time.time())
+    since = last or events[0].get("ts", time.time())
     if time.time() - since < constants.REVIEW_NUDGE_AFTER_DAYS * constants.DAY:
         return None
     seen["nudged"] = round(time.time())

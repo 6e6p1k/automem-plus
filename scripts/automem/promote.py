@@ -8,29 +8,13 @@ automem-*.md rules through the store's own rules folder (see merge.py).
 """
 
 import os
-import re
 import time
 
-from automem import claudecode, constants, gitrepo, handoff, plugin, state, store, usage
+from automem import claudecode, constants, gitrepo, handoff, notefiles, notes, plugin, store, usage
 
 
 def _read(path):
-    with open(path, errors="replace") as f:
-        return f.read()
-
-
-def split_note(text):
-    """(frontmatter fields, body). Only reads the simple 'key: value' lines it needs."""
-    fields, body = {}, text
-    if text.startswith("---"):
-        end = text.find("\n---", 3)
-        if end != -1:
-            for line in text[3:end].splitlines():
-                match = re.match(r"\s*(name|description|type):\s*(.*)", line)
-                if match:
-                    fields[match.group(1)] = match.group(2).strip().strip('"')
-            body = text[end + 4 :].lstrip("\n")
-    return fields, body
+    return (notefiles.read_bytes(path) or b"").decode("utf-8", "replace")
 
 
 def candidates(root):
@@ -39,10 +23,10 @@ def candidates(root):
     found = []
     if not os.path.isdir(folder):
         return found
-    for name in sorted(os.listdir(folder)):
-        if not name.endswith(".md") or name == constants.INDEX_FILE or handoff.is_handoff(name):
+    for name in sorted(notefiles.files(folder)):
+        if handoff.is_handoff(os.path.basename(name)):
             continue
-        fields, _ = split_note(_read(os.path.join(folder, name)))
+        fields, _ = notes.parse(_read(os.path.join(folder, name)))
         if fields.get("type") in ("feedback", "user"):
             found.append((name, fields.get("description", "")))
     return found
@@ -64,8 +48,7 @@ def promote(root, name):
     path = os.path.join(folder, name)
     if not os.path.isfile(path) or name == constants.INDEX_FILE:
         return f"No note {name} in this project's memory. /automem-plus:promote lists the candidates."
-    text = _read(path)
-    fields, body = split_note(text)
+    fields, body = notes.parse(_read(path))
     rules = claudecode.rules_dir()
     target = os.path.join(rules, constants.RULE_PREFIX + name)
     if os.path.exists(target):
@@ -77,18 +60,7 @@ def promote(root, name):
             f"# {title}\n\n<!-- moved by automem-plus from {os.path.basename(root)}'s auto memory, "
             f"{time.strftime('%Y-%m-%d')} -->\n\n{body.strip()}\n"
         )
-    backup = os.path.join(state.state_dir(), "backups", time.strftime("%Y%m%d-%H%M%S"), "promoted", name)
-    os.makedirs(os.path.dirname(backup), exist_ok=True)
-    with open(backup, "w") as f:
-        f.write(text)
-    os.remove(path)
-    index = os.path.join(folder, constants.INDEX_FILE)
-    if os.path.exists(index):
-        lines = _read(index).splitlines()
-        kept = [line for line in lines if f"]({name})" not in line]
-        if kept != lines:
-            with open(index, "w") as f:
-                f.write("\n".join(kept) + ("\n" if kept else ""))
+    backup, _ = notes.remove_note(folder, name, "promoted")
     usage.log_usage("promote", "moved", repo=gitrepo.repo_hash(root), file=name)
     synced = plugin.feature_on("sync") and store.store_ready()
     return (

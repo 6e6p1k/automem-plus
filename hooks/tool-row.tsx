@@ -4,7 +4,7 @@ import { atom, read, type EngineInterface, type Register } from "claude-code";
 import type { Editing, Override } from "../types";
 import { afterModelWrite } from "./actions";
 import { cardActions, type FormUi } from "./card-form";
-import { renderCard, type CardView } from "./card-view";
+import { hasPointer, renderCard, type CardView } from "./card-view";
 import { loadCard } from "./load-card";
 import { INDEX_FILE, notePath, projectInfo } from "./paths";
 import { box } from "./tw";
@@ -17,7 +17,6 @@ const overrides = atom(
 );
 const editing = atom({ plugin: "automem-plus", key: "editing" } as const, null as Editing, { shape: "editing-1" });
 
-const WRITES = ["Write", "Edit"];
 
 type WriteInput = { file_path?: string; content?: string; old_string?: string; new_string?: string };
 
@@ -39,14 +38,22 @@ export function indexChange(tool: string, input: WriteInput): Extract<CardView, 
 // transcript is seldom wider than this. The row sits indented a few cells more than the card's chrome.
 export const MAX_TRANSCRIPT_COLUMNS = 110;
 
+// Whether the viewer is shown, asked of the host at most every half second: every memory row's redraw wants it.
+let viewerShown: { answer: Promise<boolean>; at: number } | undefined;
+function isViewerShown($: EngineInterface): Promise<boolean> {
+  if (viewerShown === undefined || Date.now() - viewerShown.at > 500) {
+    const answer = $.ui
+      .panes()
+      .then((panes) => panes.some((p) => p.id === VIEWER_PANE && p.isShown))
+      .catch(() => false); // no surface to ask: nothing is docked
+    viewerShown = { answer, at: Date.now() };
+  }
+  return viewerShown.answer;
+}
+
 async function transcriptColumns($: EngineInterface, viewport?: number): Promise<number> {
   let columns = viewport ?? 80;
-  try {
-    const shown = (await $.ui.panes()).some((p) => p.id === VIEWER_PANE && p.isShown);
-    if (shown && viewerPlace.docked) columns -= viewerPlace.columns + 2;
-  } catch {
-    // no surface to ask: nothing is docked
-  }
+  if (viewerPlace.docked && (await isViewerShown($))) columns -= viewerPlace.columns + 2;
   return Math.min(columns, MAX_TRANSCRIPT_COLUMNS) - 4;
 }
 
@@ -66,7 +73,7 @@ export const registerToolRow = (on: Parameters<Register>[0]) => {
 
   on("ui.render", { component: "ToolUse" }, async ($, e, next) => {
     const { tool, tool_use_id, isRunning, isErrored, isInterrupted, output } = e.props;
-    if (!WRITES.includes(tool)) return next(e);
+    if (tool !== "Write" && tool !== "Edit") return next(e);
 
     const input = (e.props.input ?? {}) as WriteInput;
     const path = input.file_path;
@@ -106,13 +113,10 @@ export const registerToolRow = (on: Parameters<Register>[0]) => {
 
     let options = {};
     if (view.kind === "saved" || view.kind === "updated") {
-      const open = await read($, editing);
+      const [open, columns] = await Promise.all([read($, editing), transcriptColumns($, e.viewport?.columns)]);
       const mode = open?.rowId === tool_use_id ? open.mode : undefined;
       const { actions, footer } = cardActions($, ui as FormUi, tool_use_id, path, view.card, mode);
-      options = { actions, footer, actionsOnHover: e.surface === "desktop" || e.surface === "vscode" };
-    }
-    if (view.kind === "saved" || view.kind === "updated") {
-      options = { ...options, surface: e.surface, columns: await transcriptColumns($, e.viewport?.columns) };
+      options = { actions, footer, actionsOnHover: hasPointer(e.surface), surface: e.surface, columns };
     }
 
     return (

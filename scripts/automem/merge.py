@@ -28,16 +28,10 @@ any other instead of a reason to distrust the base.
 import copy
 import hashlib
 import os
-import re
 
-from automem import claudecode, constants, gitrepo, jsonfile, notefiles, secret_scan, state, store, syncreport
+from automem import claudecode, constants, gitrepo, jsonfile, notefiles, notes, secret_scan, state, store, syncreport
 
-LINK_RE = re.compile(r"\]\(([^)]+\.md)\)")
-
-
-def link_target(line):
-    match = LINK_RE.search(line)
-    return match.group(1) if match else None
+link_target = notes.index_link  # the note an index line points at, ./x.md and <x.md> read as x.md
 
 
 def union_index(primary, secondary):
@@ -61,7 +55,7 @@ def secret_note(data):
 
 
 def store_commit_time(key, rel):
-    path = os.path.join("automem", key.replace("/", "__"), rel)
+    path = os.path.join("automem", store.folder_name(key), rel)
     out = gitrepo.git("log", "-1", "--format=%ct", "--", path, cwd=state.store_dir(), timeout=10).stdout.strip()
     return int(out) if out.isdigit() else 0
 
