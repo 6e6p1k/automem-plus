@@ -100,6 +100,12 @@ test("where the widgets are off, the viewer says why", async ($, on) => {
   await ui.unmount();
 });
 
+test("a headless run says there's nowhere to draw the pane", async ($, on) => {
+  cardPy(on, [], {}, []);
+  const { text } = await $.command.run(RUN);
+  expect(text).toContain("No pane can be drawn here");
+});
+
 test("before the first read the viewer offers to read the memory", async ($) => {
   const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
   expect(await ui.find({ type: "Text", text: /hasn't been read yet/ })).toBeDefined();

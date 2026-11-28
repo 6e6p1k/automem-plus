@@ -57,8 +57,12 @@ const matches = (card: NoteCard, q: string) =>
 
 const newestFirst = (a: Entry, b: Entry) => b.card.updatedAt.localeCompare(a.card.updatedAt);
 
-// Opens the pane on a fresh read. The pane's own state (view, open groups) outlives it; the search doesn't.
-export async function openViewer($: EngineInterface) {
+export const VIEWER_OPENED = "Memory viewer opened.";
+const NO_SURFACE = "No pane can be drawn here (nothing is attached to draw it); /automem-plus:status shows the same as text.";
+
+// Opens the pane on a fresh read, and says what happened. The pane's own state (view, open groups)
+// outlives it; the search doesn't.
+export async function openViewer($: EngineInterface): Promise<string> {
   await update($, viewer, (old): Viewer => ({
     ...old,
     query: "",
@@ -67,13 +71,15 @@ export async function openViewer($: EngineInterface) {
     searchGen: old.searchGen + 1,
   }));
   await reloadListing($, true, true);
+  // A headless run (claude -p, an SDK host) has no surface to draw a pane on.
+  if ((await $.session.surfaces()).length === 0) return NO_SURFACE;
   await $.ui.open({ id: VIEWER_PANE, title: "Memory" });
+  return VIEWER_OPENED;
 }
 
 export const registerViewer = (on: Parameters<Register>[0]) => {
   on("command.run", { command: VIEWER_COMMAND }, async ($) => {
-    await openViewer($);
-    return { text: "Memory viewer opened." };
+    return { text: await openViewer($) };
   }).catch(($, e, next) => next(e));
 
   on("ui.render", { component: "Pane", requestId: VIEWER_PANE }, async ($, e) => {

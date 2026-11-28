@@ -20,16 +20,19 @@ export const register: Register = (on) => {
   // viewer is open: opening it reads the folder anyway.
   on("turn.complete", async ($, e, next) => {
     const result = await next(e);
-    if (e.agentId === undefined && (await $.ui.panes()).some((pane) => pane.id === VIEWER_PANE)) {
-      void reloadListing($);
+    try {
+      if (e.agentId === undefined && (await $.ui.panes()).some((pane) => pane.id === VIEWER_PANE)) {
+        void reloadListing($);
+      }
+    } catch {
+      // no surface to ask (a headless run): no pane is open either
     }
     return result;
-  }).catch(($, e, next) => next(e));
+  });
 
   on("prompt.submit", async ($, e, next) => {
     if (e.command === undefined && VIEWER_PROMPT.test(e.text.trim())) {
-      await openViewer($);
-      return { drop: "Memory viewer opened." };
+      return { drop: await openViewer($) };
     }
     forgetProjectInfo(); // the prompt may retire or enable the widgets, or follow a branch switch
     try {
