@@ -33,13 +33,17 @@ def worktree_top(cwd):
 
 
 def repo_root(cwd):
-    """The main checkout of the git repo containing cwd (worktrees resolve to it), or None."""
-    if not cwd or git("rev-parse", "--is-inside-work-tree", cwd=cwd, timeout=5).stdout.strip() != "true":
+    """The main checkout of the git repo containing cwd (worktrees resolve to it), or None. One git call:
+    outside a work tree (no repo, inside .git, a bare repo) --show-toplevel fails and so does the call."""
+    if not cwd:
         return None
-    common = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=cwd, timeout=5).stdout.strip()
+    out = git("rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel", cwd=cwd, timeout=5)
+    lines = out.stdout.splitlines()
+    if out.returncode != 0 or len(lines) < 2:
+        return None
+    common, top = lines[0].strip(), lines[1].strip()
     if common.endswith(os.sep + ".git"):
         return os.path.realpath(os.path.dirname(common))
-    top = git("rev-parse", "--show-toplevel", cwd=cwd, timeout=5).stdout.strip()
     return os.path.realpath(top) if top else None
 
 
@@ -63,8 +67,30 @@ def last_commit_time(root):
     return int(out) if out.isdigit() else None
 
 
+# The origin URL by folder, with the stamp of the .git/config it was read from. Anything that changes a
+# remote (git remote add or set-url, a clone) rewrites that file, so a changed stamp means ask git again.
+_remotes = {}
+
+
+def _config_stamp(root):
+    try:
+        info = os.stat(os.path.join(root, ".git", "config"))
+    except (OSError, TypeError):
+        return None  # no repo, or a worktree whose .git is a file: not cached
+    return (info.st_mtime_ns, info.st_size)
+
+
 def remote_url(root):
-    return git("remote", "get-url", "origin", cwd=root, timeout=5).stdout.strip() or None
+    """The origin URL, or None. Hooks ask it several times per run (the repo's id, its sync status, its
+    store folder), so it's read from git once per change of the repo's config."""
+    stamp = _config_stamp(root)
+    cached = _remotes.get(root)
+    if stamp is not None and cached and cached[0] == stamp:
+        return cached[1]
+    url = git("remote", "get-url", "origin", cwd=root, timeout=5).stdout.strip() or None
+    if stamp is not None:
+        _remotes[root] = (stamp, url)
+    return url
 
 
 def normalise_remote(url):
