@@ -16,7 +16,8 @@ export type NoteCard = {
   summary?: { goal?: string; next?: string };
 };
 
-export type Override = { kind: "card"; card: NoteCard } | { kind: "deleted" };
+// What the mod knows of one note, by its path in the memory folder: its card, or that the user deleted it.
+export type NoteState = NoteCard | "deleted";
 
 export type PendingChange = { before: NoteCard; after: NoteCard | "deleted" };
 
@@ -50,7 +51,12 @@ export type OpenListing = {
   sync: SyncInfo;
 };
 
-export type Listing = OpenListing | { ok: true; on: false; why: string };
+// What card.py list answers.
+export type ListAnswer = OpenListing | { ok: true; on: false; why: string };
+
+// What the viewer keeps of it: everything but the cards, which go to the notes every view reads, and
+// the files in the order the viewer lists them.
+export type Listing = (Omit<OpenListing, "notes"> & { files: string[] }) | { ok: true; on: false; why: string };
 
 export type Viewer = {
   mode: "types" | "recent";
@@ -66,7 +72,7 @@ export type Editing = { rowId: string; path: string; mode: "edit" | "confirm-del
 declare module "claude-code" {
   interface PluginState {
     "automem-plus": {
-      overrides: Shaped<Record<string, Override>>;
+      notes: Shaped<Record<string, NoteState>>;
       editing: Shaped<Editing>;
       listing: Shaped<Listing | null>;
       viewer: Shaped<Viewer>;

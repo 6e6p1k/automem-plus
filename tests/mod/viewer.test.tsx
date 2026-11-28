@@ -1,5 +1,5 @@
 import { expect, mock, test } from "claude-code/testing";
-import { CARD, cardPy, type Call } from "./fixtures";
+import { CARD, cardPy, PATH as CARD_PATH, type Call } from "./fixtures";
 
 const PANE = {
   plugin: "automem-plus",
@@ -146,5 +146,41 @@ test("Edit in the viewer saves against the note as it is on disk, not as the lis
   await ui.press({ key: "save:viewer:ci.md" });
   const change = calls.find((c) => c.args[0] === "change");
   expect(JSON.parse(change?.stdin ?? "{}").expected).toBe("on-disk-now");
+  await ui.unmount();
+});
+
+test("an edit on a tool row's card shows in the viewer at once: both read the same note", async ($, on) => {
+  const calls: Call[] = [];
+  cardPy(on, calls);
+  on("ui.open", () => ({ value: { isPlaced: true } }));
+  on("ui.render", ($, e) => {
+    const { Text } = $.ui.resolve(e);
+    return <Text>engine row</Text>;
+  });
+  mock.store(on);
+  await $.command.run(RUN);
+  const row = await $.ui.mount({
+    plugin: "automem-plus",
+    component: "ToolUse",
+    requestId: "toolu_9",
+    surface: "desktop",
+    props: {
+      tool_use_id: "toolu_9",
+      tool: "Edit",
+      input: { file_path: CARD_PATH, old_string: "a", new_string: "b" },
+      isRunning: false,
+      isErrored: false,
+      isInterrupted: false,
+    },
+  });
+  await row.press({ key: "edit:toolu_9" });
+  await row.input({ key: "description:toolu_9", text: "CI runs on Mondays", kind: "change" });
+  await row.press({ key: "save:toolu_9" });
+  await row.unmount();
+  const listReads = calls.filter((c) => c.args[0] === "list").length;
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  await ui.press({ key: "toggle:project" });
+  expect(await ui.find({ type: "Button", text: /CI runs on Mondays/ })).toBeDefined();
+  expect(calls.filter((c) => c.args[0] === "list").length).toBe(listReads); // no rescan was needed
   await ui.unmount();
 });

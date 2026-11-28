@@ -1,13 +1,13 @@
 // hooks/card-type.ts: what card.py answers, and small helpers over it.
 
-import type { Listing, NoteCard } from "../types";
+import type { ListAnswer, NoteCard } from "../types";
 import { plainText } from "./markdown";
 
 export type Failed = { ok: false; reason: string };
 
 export type Card = NoteCard | Failed;
 
-export type ListResult = Listing | Failed;
+export type ListResult = ListAnswer | Failed;
 
 export type EditResult = { ok: true; card: NoteCard } | Failed;
 
