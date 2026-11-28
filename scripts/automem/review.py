@@ -9,7 +9,7 @@ import os
 import time
 from typing import NamedTuple
 
-from automem import constants, handoff, jsonfile, plugin, state, usage
+from automem import constants, handoff, jsonfile, notefiles, plugin, state, usage
 
 
 class Measure(NamedTuple):
@@ -125,7 +125,8 @@ def verdict(entry, value, sample):
     return f"retire? (below {kill['below']})" if value < kill["below"] else "keep"
 
 
-def stale_notes(events, now):
+def stale_notes(events, now, folders=None):
+    """Notes neither changed nor opened for STALE_DAYS, in every remembered repo or only in `folders`."""
     last_read = {}
     for r in dedupe([u for u in events if u.get("feature") == "note" and u.get("event") == "read"]):
         key = (r["repo"], r["file"])
@@ -133,10 +134,10 @@ def stale_notes(events, now):
     repos = jsonfile.read_json(os.path.join(state.state_dir(), "repos.json"), {}) or {}
     stale = []
     for rid, folder in repos.items():
-        if not os.path.isdir(folder):
+        if (folders is not None and folder not in folders) or not os.path.isdir(folder):
             continue
-        for name in sorted(os.listdir(folder)):
-            if not name.endswith(".md") or name == constants.INDEX_FILE or handoff.is_handoff(name):
+        for name in sorted(notefiles.files(folder)):
+            if handoff.is_handoff(os.path.basename(name)):
                 continue
             path = os.path.join(folder, name)
             if (

@@ -16,7 +16,7 @@ const SAMPLES: [string, CardView, RegExp][] = [
   ["deleted", { kind: "deleted", where: "x.md" }, /deleted by you/],
   ["index edit", { kind: "index", added: ["- [A](a.md) — a"], removed: 0 }, /Memory index updated/],
   ["index trim", { kind: "index", added: [], removed: 2 }, /2 lines removed/],
-  ["index write", { kind: "index", added: [], removed: 0, lines: 1 }, /rewritten · 1 line$/],
+  ["index write", { kind: "index", added: [], removed: 0, lines: 1 }, /rewritten, 1 line$/],
   ["in the viewer", { kind: "stored", card: CARD }, /^In memory$/],
 ];
 

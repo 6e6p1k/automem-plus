@@ -52,6 +52,28 @@ function patchListing($: $, file: string, card: NoteCard | undefined) {
   });
 }
 
+export async function listingLoaded($: $) {
+  return (await read($, listing)) !== null;
+}
+
+// A turn ended while the viewer was hidden: read the folder when it's drawn again, not on every turn.
+let listingStale = false;
+export function markListingStale() {
+  listingStale = true;
+}
+export function reloadIfStale($: $) {
+  if (!listingStale) return;
+  listingStale = false;
+  void reloadListing($);
+}
+
+// Shows one note's new state on every card and in the viewer: a card, deleted, or unknown (a failed read:
+// the row reads it again and the viewer drops it until its next reload).
+async function showNote($: $, file: string, state: NoteCard | "deleted" | undefined) {
+  await setOverride($, file, state === undefined ? undefined : state === "deleted" ? { kind: "deleted" } : { kind: "card", card: state });
+  await patchListing($, file, state === "deleted" ? undefined : state);
+}
+
 let lastStarted = 0;
 let lastApplied = 0;
 let lastListingJson = "";
@@ -160,8 +182,7 @@ export async function startEditing($: $, rowId: string, path: string, mode: "edi
     toastFailure($, "Can't open this note", card.reason);
     return;
   }
-  await setOverride($, card.file, { kind: "card", card });
-  await patchListing($, card.file, card); // the viewer's form reads the listing
+  await showNote($, card.file, card); // the viewer's form reads the listing
   await update($, editing, (): Editing => ({ rowId, path, mode }));
 }
 
@@ -173,8 +194,7 @@ export function closeEditing($: $) {
 // had to read the file to write it), and close a form left open on that note.
 export async function afterModelWrite($: $, path: string, file: string) {
   const card = await readCardNow($, path);
-  await setOverride($, file, card.ok ? { kind: "card", card } : undefined);
-  await patchListing($, file, card.ok ? card : undefined);
+  await showNote($, file, card.ok ? card : undefined);
   const p = await readPending($);
   if (file in p) await writePending($, without(p, file));
   await update($, editing, (e): Editing => (e?.path === path ? null : e));
@@ -182,8 +202,7 @@ export async function afterModelWrite($: $, path: string, file: string) {
 
 // What a successful edit or delete does next: show it everywhere, queue it for Claude, close the form.
 async function afterUserChange($: $, before: NoteCard, after: NoteCard | "deleted") {
-  await setOverride($, before.file, after === "deleted" ? { kind: "deleted" } : { kind: "card", card: after });
-  await patchListing($, before.file, after === "deleted" ? undefined : after);
+  await showNote($, before.file, after);
   await queue($, before, after);
   await closeEditing($);
   $.ui.toast(`Memory note ${after === "deleted" ? "deleted" : "updated"}. Claude hears about it with your next message.`);

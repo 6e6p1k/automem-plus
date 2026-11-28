@@ -19,7 +19,7 @@ def test_both_machines_add_notes_and_converge(machines):
     a.use().write("ci.md", "CI on Fridays\n")
     a.write("MEMORY.md", "- [CI](ci.md) — Fridays\n")
     b.use().write("deploy.md", "Deploy to orchid\n")
-    b.write("MEMORY.md", "- [Deploy](deploy.md) — orchid\n")
+    b.write("MEMORY.md", "- [Deploy](./deploy.md) — orchid\n")  # ./ is a link to deploy.md too, and kept
     assert a.sync().push == "pushed"
     assert b.sync().push == "pushed"  # B was behind: its first fetch fast-forwards, then it merges
     a.sync()

@@ -125,3 +125,9 @@ test("the ellipsis after a whole block never takes a row more", () => {
   const words = clampMarkdown("One.\n\nabcd efgh\n\nThree.", 3, 9, "terminal").text;
   expect(words).toBe("One.\n\nabcd…");
 });
+
+test("a block that can't fit at all still leaves the ellipsis on the one before", () => {
+  const { text, cut } = clampMarkdown(`One two.\n\n${"x".repeat(60)}`, 3, 20, "terminal");
+  expect(cut).toBe(true);
+  expect(text).toBe("One two. …");
+});

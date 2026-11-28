@@ -23,7 +23,6 @@ export type PendingChange = { before: NoteCard; after: NoteCard | "deleted" };
 export type SyncInfo = {
   on: boolean;
   why: string;
-  lines: string[];
   waiting: { file: string; kept: string }[];
   // The last sync of this project, as sync_status records it; absent before the first.
   last?: { ts: number; push: string | null; fetched: boolean; conflicts: string[]; skipped: string[] };
@@ -45,6 +44,7 @@ export type OpenListing = {
   problems: { file: string; reason: string }[];
   index: { exists: boolean; missing: string[]; dangling: string[] };
   stale: string[];
+  staleDays: number;
   orphaned: string[];
   sync: SyncInfo;
 };

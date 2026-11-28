@@ -3,7 +3,7 @@
 import type { EngineInterface } from "claude-code";
 import { firstLine, type Failed } from "./card-type";
 
-export function cardScript($: EngineInterface): string {
+function cardScript($: EngineInterface): string {
   return `${$.plugin.root}/scripts/card.py`;
 }
 
@@ -20,35 +20,33 @@ export async function cardJson<T>($: EngineInterface, args: string[], stdin?: st
 }
 
 // What card.py root says about the session's project: whether the widgets show here, every spelling of
-// its memory folder a tool's path may use, and this branch's handoff note.
-export type ProjectInfo = { on: boolean; why: string; roots: readonly string[]; handoff: string; home: string };
+// its memory folder a tool's path may use, and the home folder (for @-mentions).
+export type ProjectInfo = { on: boolean; roots: readonly string[]; home: string };
 
-type RootAnswer = { ok: true; on: boolean; why: string; roots?: string[]; handoff?: string; home?: string };
+type RootAnswer = { ok: true; on: boolean; roots?: string[]; home?: string };
 
-let info: Promise<ProjectInfo | undefined> | undefined;
-let askedAt = 0;
 // How long an answer is kept: a retire, an enable or a branch switch shows within this long.
-export const KEEP_INFO_MS = 30_000;
-// A failed answer is kept this long, so redraws don't each start python, and then asked again.
+const KEEP_INFO_MS = 30_000;
+// A failed card.py call is tried again after this long, so redraws don't each start python.
 export const RETRY_FAILED_AFTER_MS = 5000;
+
+let info: { answer: Promise<ProjectInfo | undefined>; until: number } | undefined;
 
 async function askInfo($: EngineInterface): Promise<ProjectInfo | undefined> {
   const r = await cardJson<RootAnswer>($, ["root", await $.session.cwd()]);
-  if (!r.ok) return undefined;
-  return { on: r.on, why: r.why, roots: r.roots ?? [], handoff: r.handoff ?? "", home: r.home ?? "" };
+  return r.ok ? { on: r.on, roots: r.roots ?? [], home: r.home ?? "" } : undefined;
 }
 
-// Asked once; rows drawn while the answer is on its way share it.
+// Asked once and kept a while; rows drawn while the answer is on its way share it.
 export function projectInfo($: EngineInterface): Promise<ProjectInfo | undefined> {
-  const age = Date.now() - askedAt;
-  if (info === undefined || age > KEEP_INFO_MS) {
-    askedAt = Date.now();
-    info = askInfo($).then((asked) => {
-      if (asked === undefined) askedAt = Date.now() - KEEP_INFO_MS + RETRY_FAILED_AFTER_MS;
-      return asked;
+  if (info === undefined || Date.now() > info.until) {
+    const asked = { answer: askInfo($), until: Date.now() + KEEP_INFO_MS };
+    void asked.answer.then((a) => {
+      if (a === undefined) asked.until = Date.now() + RETRY_FAILED_AFTER_MS;
     });
+    info = asked;
   }
-  return info;
+  return info.answer;
 }
 
 // Forgets the answer, so the next row asks again (after the user retires or enables the widgets).

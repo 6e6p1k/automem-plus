@@ -13,6 +13,7 @@ from automem import (
     gitrepo,
     handoff,
     notefiles,
+    notes,
     plugin,
     review,
     state,
@@ -58,26 +59,26 @@ def cli(*args, stdin=""):
 
 
 def test_parse_reads_the_built_in_note_format():
-    fields, body = cards.parse(NOTE)
+    fields, body = notes.parse(NOTE)
     assert fields == {"name": "ci-runs-on-fridays", "description": "CI only runs on Fridays", "type": "project"}
     assert body.startswith("\nCI only runs on Fridays.")
-    assert cards.parse("no frontmatter at all\n") == ({}, "no frontmatter at all\n")
-    assert cards.parse('---\ndescription: "a: b"\ntype: user\n---\nx')[0] == {"description": "a: b", "type": "user"}
+    assert notes.parse("no frontmatter at all\n") == ({}, "no frontmatter at all\n")
+    assert notes.parse('---\ndescription: "a: b"\ntype: user\n---\nx')[0] == {"description": "a: b", "type": "user"}
 
 
 def test_render_changes_only_what_was_edited():
-    same = cards.render(NOTE)
+    same = notes.render(NOTE)
     assert same == NOTE
-    edited = cards.render(NOTE, description="CI runs on  Fridays\nand Mondays", kind="feedback")
+    edited = notes.render(NOTE, description="CI runs on  Fridays\nand Mondays", kind="feedback")
     assert "description: CI runs on Fridays and Mondays\n" in edited
     assert "  type: feedback\n  origin: told in passing\n" in edited and edited.endswith("the runners are shared.\n")
-    assert cards.render(NOTE, body="Only Mondays now.") == NOTE.split("\n\n")[0] + "\n\nOnly Mondays now.\n"
-    assert 'description: "needs: quotes"' in cards.render(NOTE, description="needs: quotes")
+    assert notes.render(NOTE, body="Only Mondays now.") == NOTE.split("\n\n")[0] + "\n\nOnly Mondays now.\n"
+    assert 'description: "needs: quotes"' in notes.render(NOTE, description="needs: quotes")
     folded = "---\nname: x\ndescription: >\n  a long\n  folded one\ntype: user\n---\nbody\n"
-    assert cards.render(folded, description="short") == "---\nname: x\ndescription: short\ntype: user\n---\nbody\n"
-    bare = cards.render("---\nname: x\n---\nbody\n", description="d", kind="user")
+    assert notes.render(folded, description="short") == "---\nname: x\ndescription: short\ntype: user\n---\nbody\n"
+    bare = notes.render("---\nname: x\n---\nbody\n", description="d", kind="user")
     assert bare == "---\nname: x\ndescription: d\nmetadata:\n  type: user\n---\nbody\n"
-    assert cards.render("just text\n", body="new") == "new\n"
+    assert notes.render("just text\n", body="new") == "new\n"
 
 
 def test_root_says_where_the_widgets_show(repo, folder, monkeypatch):
@@ -114,6 +115,11 @@ def test_read_draws_notes_handoffs_and_secrets(repo, folder):
     handoff_card = cards.read(repo, os.path.join(folder, name))
     assert handoff_card["kind"] == "handoff" and handoff_card["current"]
     assert handoff_card["summary"] == {"goal": "ship the viewer", "next": "run the tests"}
+    write(os.path.join(folder, name), "- **Goal:** fix `load_card` in *paths*\n\n## Next steps\n\n1. rerun `pytest`\n")
+    assert cards.read(repo, os.path.join(folder, name))["summary"] == {
+        "goal": "fix `load_card` in *paths*",  # markdown kept: the mod draws or strips it
+        "next": "rerun `pytest`",
+    }
     write(os.path.join(folder, "key.md"), FAKE_API_KEY_LINE + "\n")
     assert cards.read(repo, os.path.join(folder, "key.md"))["secret"]
     assert cards.read(repo, os.path.join(folder, constants.INDEX_FILE))["kind"] == "index"
@@ -133,6 +139,7 @@ def test_listing_has_the_index_health_handoffs_and_sync(repo, folder):
         "dangling": ["gone.md"],
     }
     assert data["orphaned"] == ["handoff-merged-branch.md"]
+    assert data["staleDays"] == constants.STALE_DAYS and "lines" not in data["sync"]
     assert not data["sync"]["on"] and "no store" in data["sync"]["why"] and data["sync"]["waiting"] == []
     assert [u["event"] for u in usage.read_usage() if u["feature"] == "memory_ui"] == ["opened"]
     plain = cards.listing(repo)
@@ -215,7 +222,7 @@ def test_web_and_folder_links_for_the_stores_host():
     assert cards.folder_url("https://github.com/Me/S", "main", "x") == "https://github.com/Me/S/tree/main/x"
     assert cards.folder_url("https://gitlab.com/Me/S", "main", "x") == "https://gitlab.com/Me/S/-/tree/main/x"
     assert cards.folder_url("https://git.corp.example/Me/S", "main", "x") == ""  # an unknown host's layout
-    assert cards.folder_url("https://github.com/Me/S", "HEAD", "x") == ""  # a detached store
+    assert cards.folder_url("https://github.com/Me/S", None, "x") == ""  # a detached store has no branch
 
 
 def test_listing_says_where_and_when_this_project_synced(repo, folder):
@@ -231,3 +238,8 @@ def test_listing_says_where_and_when_this_project_synced(repo, folder):
     place = cards.listing(repo)["sync"]["store"]
     assert place["remote"] == "https://github.com/me/memory-store.git"  # the credentials never reach the screen
     assert place["web"] == "https://github.com/me/memory-store"
+
+
+def test_index_links_read_every_spelling_of_a_note():
+    assert notes.index_links("- [A](a.md) and [B](./sub/b.md) and [C](<c.md>)") == {"a.md", "sub/b.md", "c.md"}
+    assert notes.index_link("- [B](./b.md) — b") == "b.md" and notes.index_link("no link") is None

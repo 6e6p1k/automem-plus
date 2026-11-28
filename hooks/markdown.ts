@@ -293,7 +293,10 @@ export function clampMarkdown(src: string, maxRows: number, columns: number, sur
   const parts: string[] = [];
   const seps: string[] = [];
   // the last text block kept whole, with what's needed to cut it again if the ellipsis doesn't fit
-  let lastText: { block: Extract<Block, { kind: "text" }>; scale: number; avail: number; rows: number } | undefined;
+  // the last part pushed, when it's a text block kept whole: what's needed to cut it again for the ellipsis
+  let lastWhole:
+    | { at: number; block: Extract<Block, { kind: "text" }>; drawn: Drawn[]; scale: number; avail: number; rows: number }
+    | undefined;
   let used = 0;
   let cut = false;
   const list = blocks(src.replace(/\r\n?/g, "\n").trim());
@@ -352,7 +355,7 @@ export function clampMarkdown(src: string, maxRows: number, columns: number, sur
     if (rows <= budget) {
       parts.push(textSource(block, block.content));
       used += gap + rows * rowHeight;
-      lastText = { block, scale, avail, rows };
+      lastWhole = { at: parts.length - 1, block, drawn, scale, avail, rows };
       continue;
     }
     cut = true;
@@ -364,11 +367,9 @@ export function clampMarkdown(src: string, maxRows: number, columns: number, sur
   }
   if (cut && parts.length) {
     const lastPart = parts[parts.length - 1] ?? "";
-    const lastIsText = lastText !== undefined && lastPart === textSource(lastText.block, lastText.block.content);
-    if (lastIsText && lastText) {
+    if (lastWhole?.at === parts.length - 1) {
       // " …" after a block that filled its last row would wrap to a row more: cut the block's last words
-      const { block, scale, avail, rows } = lastText;
-      const drawn = inline(block.content, m, scale);
+      const { block, drawn, scale, avail, rows } = lastWhole;
       const dots = inline(" …", m, scale).map((d) => ({ ...d, srcEnd: block.content.length, close: "" }));
       const withDots = wrap([...drawn, ...dots], avail, rows);
       if (withDots.rows <= rows) parts[parts.length - 1] = `${lastPart} …`;

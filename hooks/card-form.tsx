@@ -23,7 +23,7 @@ export type FormUi = {
   Select: ElementConstructor<SelectProps>;
 };
 
-type Draft = { description?: string; body?: string; type?: string };
+type Draft = NoteChange;
 
 // What the user has typed into the one open form, by the row it's open on; cleared whenever a form opens
 // or closes.

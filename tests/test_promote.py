@@ -15,7 +15,7 @@ def test_promote_lists_preferences_and_moves_one_to_user_rules(repo, env):
     with open(os.path.join(folder, "deploy.md"), "w") as f:
         f.write("---\nname: deploy\ndescription: deploys to Vercel\nmetadata:\n  type: project\n---\n\nVercel.\n")
     with open(os.path.join(folder, "MEMORY.md"), "w") as f:
-        f.write("- [Subagent budget](subagent-budget.md) — one at most\n- [Deploy](deploy.md) — Vercel\n")
+        f.write("- [Subagent budget](./subagent-budget.md) — one at most\n- [Deploy](deploy.md) — Vercel\n")
     listing = promote.list_text(repo)
     assert "subagent-budget.md" in listing and "deploy.md" not in listing
     out = run_hook("prompt.py", {"session_id": "s", "cwd": repo, "prompt": "::automem promote subagent-budget"})
