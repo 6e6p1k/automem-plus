@@ -126,11 +126,20 @@ class Project(project.Project):
         usage.log_usage(FEATURE, event, repo=gitrepo.repo_hash(self.root))
 
 
+FIRST_SEEN = "memory_ui_first.json"  # when the widgets first worked on this machine: the review counts from it
+EVENTS = ("attached",)  # what the mod logs through card.py log; the rest card.py logs itself
+
+
 def root_info(cwd):
     project = Project(cwd)
     why = project.why_off()
     out = {"ok": True, "on": why is None, "why": why or ""}
     if why is None:
+        first = os.path.join(state.state_dir(), FIRST_SEEN)
+        if not os.path.exists(first):
+            from automem import jsonfile
+
+            jsonfile.write_json(first, {"ts": round(time.time())})
         out |= {
             "roots": project.roots(),
             "handoff": project.handoff,
@@ -139,12 +148,26 @@ def root_info(cwd):
     return out
 
 
-def read(cwd, path):
+def read(cwd, path, shown=False):
+    """One note as a card; `shown` when it's the card under Claude's write of it, which the review counts."""
     project = Project(cwd)
     rel = project.locate(path)
     if rel is None:
         return fail("not a note in this project's auto memory")
-    return card(project.folder, rel, project.handoff)
+    out = card(project.folder, rel, project.handoff)
+    if shown and out["ok"] and out["kind"] != "index":
+        project.log("shown")
+    return out
+
+
+def log(cwd, event):
+    """An event the mod saw by itself (the user added a note to their message), for the review."""
+    if event not in EVENTS:
+        return fail(f"not an event card.py logs: {event}")
+    project = Project(cwd)
+    if project.why_off() is None:
+        project.log(event)
+    return {"ok": True}
 
 
 def index_health(folder, rels):
@@ -192,7 +215,7 @@ def folder_url(web, branch, sub):
     tree = TREE_PATHS.get(host)
     if not (tree and sub and branch):
         return ""
-    return f"{web}/{tree}/{branch}/{sub}"
+    return f"{web}/{tree}/{branch}/automem/{sub}"  # the store keeps each repo's notes under automem/
 
 
 def store_place(root):

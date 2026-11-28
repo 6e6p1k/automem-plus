@@ -149,3 +149,25 @@ test("a card's width is capped, so a wide window doesn't let a long body run pas
   expect(shown.split(" ").length).toBeLessThanOrEqual(80);
   await ui.unmount();
 });
+
+test("a delete Claude writes over in the same turn still reaches Claude, saying so", async ($, on) => {
+  const calls: Call[] = [];
+  cardPy(on, calls);
+  engineRow(on);
+  mock.store(on);
+  const session = mock.session(on);
+  on("prompt.submit", (_$, e) => ({ text: e.text }));
+  on("tool.call", () => ({ result: {} }));
+
+  const ui = await $.ui.mount({ ...ROW, surface: "desktop" });
+  await ui.press({ key: "delete:toolu_1" });
+  await ui.press({ key: "really-delete:toolu_1" });
+  await ui.unmount();
+  await $.tool.call({ tool: "Write", file_path: PATH, content: "---\nname: ci\n---\n" });
+  expect(calls.some((c) => c.args[0] === "read" && c.args[3] === "--shown")).toBe(true); // the review counts it
+
+  await $.prompt.submit({ ...TYPED, text: "next" });
+  const told = session.appended().map((row) => JSON.stringify(row.message));
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain("you then wrote it again");
+});

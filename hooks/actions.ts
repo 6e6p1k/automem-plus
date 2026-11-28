@@ -8,7 +8,7 @@ import { atom, read, update, type EngineInterface } from "claude-code";
 import type { Editing, Listing, NoteCard, NoteState, PendingChange } from "../types";
 import { firstLine, type DeleteResult, type EditResult, type ListResult, type NoteChange } from "./card-type";
 import { readCardNow } from "./load-card";
-import { cardJson, mention, projectInfo } from "./paths";
+import { cardJson, mention, projectInfo, sessionFolder } from "./paths";
 
 const notes = atom(
   { plugin: "automem-plus", key: "notes" } as const,
@@ -73,7 +73,7 @@ let lastListingJson = "";
 export async function reloadListing($: $, force = false, opened = false) {
   if (!force && (await read($, listing)) === null) return;
   const run = ++lastStarted;
-  const fresh = await cardJson<ListResult>($, ["list", await $.session.cwd(), ...(opened ? ["--opened"] : [])]);
+  const fresh = await cardJson<ListResult>($, ["list", await sessionFolder($), ...(opened ? ["--opened"] : [])]);
   if (run < lastApplied) return;
   if (!fresh.ok) {
     if (force) toastFailure($, "Couldn't read the memory", fresh.reason);
@@ -122,7 +122,13 @@ async function queue($: $, before: NoteCard, after: NoteCard | "deleted") {
   await writePending($, { ...p, [before.file]: { before: p[before.file]?.before ?? before, after } });
 }
 
-export function summary({ before, after }: PendingChange): string | undefined {
+export function summary({ before, after, rewritten }: PendingChange): string | undefined {
+  if (after === "deleted" && rewritten) {
+    return (
+      `- deleted ${before.file} while you were working (it was: ${describe(before)}), and you then wrote it ` +
+      "again. Ask the user whether to keep the note you wrote."
+    );
+  }
   if (after === "deleted") {
     return (
       `- deleted ${before.file} and its MEMORY.md line (it was: ${describe(before)}). ` +
@@ -140,7 +146,7 @@ export function restore(taken: Pending, current: Pending): Pending {
   const merged: Pending = { ...taken };
   for (const [file, change] of Object.entries(current)) {
     const old = taken[file];
-    merged[file] = old ? { before: old.before, after: change.after } : change;
+    merged[file] = old ? { ...change, before: old.before } : change;
   }
   return merged;
 }
@@ -188,10 +194,14 @@ export function closeEditing($: $) {
 // After Claude's own Write or Edit: show the note as it is now, forget the user's queued change (Claude
 // had to read the file to write it), and close a form left open on that note.
 export async function afterModelWrite($: $, path: string, file: string) {
-  const card = await readCardNow($, path);
+  const card = await readCardNow($, path, true);
   await showNote($, file, card.ok ? card : undefined);
+  // A queued edit is moot: Claude read the file to write it. A queued delete isn't: writing a file needs no
+  // read, so Claude may have put back a note the user had just deleted, and it's told so.
   const p = await readPending($);
-  if (file in p) await writePending($, without(p, file));
+  const queued = p[file];
+  if (queued?.after === "deleted") await writePending($, { ...p, [file]: { ...queued, rewritten: true } });
+  else if (queued) await writePending($, without(p, file));
   await update($, editing, (e): Editing => (e?.path === path ? null : e));
 }
 
@@ -210,7 +220,7 @@ export async function changeNote($: $, path: string, before: NoteCard, change: N
   }
   const r = await cardJson<EditResult>(
     $,
-    ["change", await $.session.cwd(), path],
+    ["change", await sessionFolder($), path],
     JSON.stringify({ ...change, expected: before.stamp }),
   );
   if (!r.ok) {
@@ -224,7 +234,7 @@ export async function changeNote($: $, path: string, before: NoteCard, change: N
 export async function deleteNote($: $, path: string, card: NoteCard) {
   const r = await cardJson<DeleteResult>(
     $,
-    ["delete", await $.session.cwd(), path],
+    ["delete", await sessionFolder($), path],
     JSON.stringify({ expected: card.stamp }),
   );
   if (!r.ok) {
@@ -242,5 +252,6 @@ export async function addToContext($: $, path: string) {
   const before = box.text.slice(0, box.cursor);
   const lead = before !== "" && !/\s$/.test(before) ? " " : ""; // glued to a word, it isn't a mention
   const filled = await $.prompt.fill({ text: `${lead}${at} `, mode: "insert" });
+  if (filled.isFilled) void cardJson($, ["log", await sessionFolder($), "attached"]); // for the review
   $.ui.toast(filled.isFilled ? "Added to your message; say what to do with the note." : `Type ${at} in your message to attach the note.`);
 }

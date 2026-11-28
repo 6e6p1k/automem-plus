@@ -19,7 +19,9 @@ export type NoteCard = {
 // What the mod knows of one note, by its path in the memory folder: its card, or that the user deleted it.
 export type NoteState = NoteCard | "deleted";
 
-export type PendingChange = { before: NoteCard; after: NoteCard | "deleted" };
+// A hand edit waiting for the user's next prompt; `rewritten` when Claude wrote the note after the user
+// deleted it.
+export type PendingChange = { before: NoteCard; after: NoteCard | "deleted"; rewritten?: true };
 
 export type SyncInfo = {
   on: boolean;

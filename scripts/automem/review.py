@@ -95,13 +95,18 @@ def metrics(events, now):
 
     # Memory widgets: viewer opens and hand edits in the last 30 days, judged once the log is 30 days old.
     window = now - constants.SYNC_JUDGED_AFTER_DAYS * constants.DAY
+    # Judged once the widgets have worked here for 30 days: they need a Claude Code that runs mods, so
+    # the usage log's age says nothing about them. Cards shown count, as do the user's own uses.
     widget_uses = [u for u in events if u.get("feature") == "memory_ui" and u.get("ts", 0) >= window]
-    log_mature = 1 if events and events[0].get("ts", now) <= window else 0
+    seen = (jsonfile.read_json(os.path.join(state.state_dir(), "memory_ui_first.json"), {}) or {}).get("ts")
+    mature = 1 if seen and seen <= window else 0
+    shown = sum(1 for u in widget_uses if u.get("event") == "shown")
     out["memory_ui"] = Measure(
         len(widget_uses),
-        log_mature,
-        f"{len(widget_uses)} viewer opens and edits from a card in 30 days"
-        + ("" if log_mature else " (usage log < 30 days old)"),
+        mature,
+        f"{shown} cards shown under memory writes, {len(widget_uses) - shown} viewer opens, edits and "
+        f"notes added to a message in 30 days"
+        + ("" if mature else " (not working here yet)" if not seen else " (working here < 30 days)"),
     )
 
     other = {

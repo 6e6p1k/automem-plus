@@ -104,7 +104,8 @@ export function cardPy(on: On, calls: Call[], answers: Record<string, unknown> =
     return { value: { exitCode: 0, stdout, stderr: "", isStdoutTruncated: false, isStderrTruncated: false } };
   });
   on("session.id", () => ({ value: "session-1" }));
-  on("session.cwd", () => ({ value: "/work/tally" }));
+  on("session.root", () => ({ value: "/work/tally" }));
+  on("session.cwd", () => ({ value: "/work/tally/other-repo" })); // a shell cd went here: the cards stay with the project
   on("session.surfaces", () => ({ value: surfaces }));
   on("prompt.read", () => ({ value: { ...promptBox } }));
   on("ui.toast", () => ({ value: undefined }));

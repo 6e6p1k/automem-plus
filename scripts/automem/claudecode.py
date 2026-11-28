@@ -67,7 +67,7 @@ def project_dir_name(root):
 def memory_dir(root):
     custom = setting(root, "autoMemoryDirectory")
     if isinstance(custom, str) and custom.strip():
-        return os.path.expanduser(custom.strip())
+        return os.path.normpath(os.path.expanduser(custom.strip()))  # "~/notes/" and "~/notes" are one folder
     return os.path.join(config_dir(), "projects", project_dir_name(root), "memory")
 
 

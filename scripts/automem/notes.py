@@ -32,22 +32,49 @@ def quoted(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _value(first, more):
+    """A field's value from its first line and the indented lines that go on from it: a block scalar
+    (> folds, | keeps lines), or a plain or quoted value written over several lines."""
+    first = first.strip()
+    lines = [line.strip() for line in more]
+    if first in BLOCK_SCALARS:
+        if first.startswith("|"):
+            return "\n".join(lines).strip()
+        return " ".join(line for line in lines if line)
+    return unquote(" ".join([first, *(line for line in lines if line)]))
+
+
+def _with_lf(text):
+    """The text with \\n line ends, and the ends it came with, to write it back the same way."""
+    return (text.replace("\r\n", "\n"), "\r\n") if "\r\n" in text else (text, "\n")
+
+
 def parse(text):
     """(fields, body): name, description and type (top-level or under metadata, the first one written)
     from the frontmatter, and everything after it. A note without frontmatter is all body."""
+    text, _ = _with_lf(text)
     match = FRONT.match(text)
     if not match:
         return {}, text
     fields = {}
-    for line in match.group(1).splitlines():
+    lines = match.group(1).splitlines()
+    for number, line in enumerate(lines):
         found = FIELD.match(line)
-        if found and found.group(2) not in fields:
-            fields[found.group(2)] = unquote(found.group(3))
+        if not found or found.group(2) in fields:
+            continue
+        more = []
+        if not found.group(1):  # a top-level field goes on over the indented lines under it
+            for after in lines[number + 1 :]:
+                if after.strip() and not after.startswith((" ", "\t")):
+                    break
+                more.append(after)
+        fields[found.group(2)] = _value(found.group(3), more)
     return fields, text[match.end() :]
 
 
 def _set_field(front, key, value):
-    """The frontmatter lines with a top-level field set; a block scalar's continuation lines go with it."""
+    """The frontmatter lines with a top-level field set on one line; the indented lines its old value
+    went on over (a block scalar, a plain or quoted value written over several lines) go with it."""
     out, done, skipping = [], False, False
     for line in front:
         if skipping and (line.startswith((" ", "\t")) or not line.strip()):
@@ -56,7 +83,7 @@ def _set_field(front, key, value):
         found = FIELD.match(line)
         if not done and found and not found.group(1) and found.group(2) == key:
             out.append(f"{key}: {quoted(value)}")
-            done, skipping = True, found.group(3).strip() in BLOCK_SCALARS
+            done = skipping = True
             continue
         out.append(line)
     if not done:
@@ -78,7 +105,15 @@ def _set_type(front, kind):
 
 
 def render(text, description=None, body=None, kind=None):
-    """The note's text with its description, type or body replaced. Every other line stays as it was."""
+    """The note's text with its description, type or body replaced. Every other line stays as it was,
+    and the note keeps the line ends it had."""
+    original = text
+    text, ends = _with_lf(text)
+    new = _render(text, description, body, kind)
+    return original if new == text else new.replace("\n", ends)
+
+
+def _render(text, description, body, kind):
     match = FRONT.match(text)
     front = match.group(1).splitlines() if match else []
     rest = text[match.end() :] if match else text

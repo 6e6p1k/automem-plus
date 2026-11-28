@@ -149,7 +149,7 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
     // The listed files with what's known of each now: the same cards the tool rows draw.
     const entries: Entry[] = data.files.flatMap((file) => {
       const card = known[file];
-      return card && card !== "deleted" ? [{ path: `${data.folder}/${file}`, card }] : [];
+      return card && card !== "deleted" ? [{ path: `${data.folder.replace(/\/+$/, "")}/${file}`, card }] : [];
     });
     const current = entries.find((n) => n.card.kind === "handoff" && n.card.current);
     const shown = entries.filter((n) => matches(n.card, q) && (searching || n !== current));

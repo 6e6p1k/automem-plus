@@ -12,6 +12,7 @@ from automem import (
     constants,
     gitrepo,
     handoff,
+    jsonfile,
     notefiles,
     notes,
     plugin,
@@ -202,16 +203,24 @@ def test_memories_passes_to_the_mod_and_says_why_without_it(repo, env):
     assert out["decision"] == "block" and out["reason"] == commands.VIEWER_WITHOUT_MOD
 
 
-def test_review_judges_the_widgets_once_the_log_is_a_month_old(env):
+def test_review_judges_the_widgets_from_when_they_first_worked_here(repo, folder, env):
     now = time.time()
-    young = review.metrics([{"ts": now - 5, "feature": "session", "event": "start"}], now)["memory_ui"]
-    assert young.sample == 0 and "< 30 days" in young.detail
-    old = [{"ts": now - 40 * constants.DAY, "feature": "session", "event": "start"}]
-    unused = review.metrics(old, now)["memory_ui"]
+    old_log = [{"ts": now - 400 * constants.DAY, "feature": "session", "event": "start"}]
+    never = review.metrics(old_log, now)["memory_ui"]  # an old log, but the widgets never ran here
+    assert never.sample == 0 and "not working here yet" in never.detail
+    cards.root_info(repo)  # the first card drawn: the widgets work here from now
+    young = review.metrics(old_log, now)["memory_ui"]
+    assert young.sample == 0 and "< 30 days" in young.detail  # an upgrade doesn't get "retire?" at once
+    jsonfile.write_json(os.path.join(state.state_dir(), cards.FIRST_SEEN), {"ts": now - 40 * constants.DAY})
+    unused = review.metrics(old_log, now)["memory_ui"]
     assert (unused.value, unused.sample) == (0, 1)
     assert review.verdict(plugin.features()["memory_ui"], unused.value, unused.sample).startswith("retire?")
-    used = review.metrics([*old, {"ts": now - 60, "feature": "memory_ui", "event": "opened"}], now)["memory_ui"]
+    cli("read", repo, os.path.join(folder, "ci.md"), "--shown")  # a card under Claude's write counts
+    cli("log", repo, "attached")
+    used = review.metrics(usage.read_usage(), now)["memory_ui"]
+    assert used.value == 2 and "1 cards shown" in used.detail
     assert review.verdict(plugin.features()["memory_ui"], used.value, used.sample) == "keep"
+    assert not cards.log(repo, "anything")["ok"]
 
 
 def test_web_and_folder_links_for_the_stores_host():
@@ -219,8 +228,8 @@ def test_web_and_folder_links_for_the_stores_host():
     assert cards.web_url("https://token@github.com/Me/Store.git") == "https://github.com/Me/Store"
     assert cards.web_url("ssh://git@gitlab.com:2222/a/b.git") == "https://gitlab.com/a/b"
     assert cards.web_url("/srv/git/store.git") == ""
-    assert cards.folder_url("https://github.com/Me/S", "main", "x") == "https://github.com/Me/S/tree/main/x"
-    assert cards.folder_url("https://gitlab.com/Me/S", "main", "x") == "https://gitlab.com/Me/S/-/tree/main/x"
+    assert cards.folder_url("https://github.com/Me/S", "main", "x") == "https://github.com/Me/S/tree/main/automem/x"
+    assert cards.folder_url("https://gitlab.com/Me/S", "main", "x") == "https://gitlab.com/Me/S/-/tree/main/automem/x"
     assert cards.folder_url("https://git.corp.example/Me/S", "main", "x") == ""  # an unknown host's layout
     assert cards.folder_url("https://github.com/Me/S", None, "x") == ""  # a detached store has no branch
 
@@ -243,3 +252,41 @@ def test_listing_says_where_and_when_this_project_synced(repo, folder):
 def test_index_links_read_every_spelling_of_a_note():
     assert notes.index_links("- [A](a.md) and [B](./sub/b.md) and [C](<c.md>)") == {"a.md", "sub/b.md", "c.md"}
     assert notes.index_link("- [B](./b.md) — b") == "b.md" and notes.index_link("no link") is None
+
+
+def test_a_memory_folder_set_with_a_trailing_slash_is_one_folder(repo, env):
+    import json as _json
+
+    custom = env / "notes"
+    custom.mkdir()
+    os.makedirs(os.path.join(repo, ".claude"), exist_ok=True)
+    write(os.path.join(repo, ".claude", "settings.local.json"), _json.dumps({"autoMemoryDirectory": f"{custom}/"}))
+    assert claudecode.memory_dir(repo) == str(custom)
+    write(str(custom / "ci.md"), NOTE)
+    note = cards.listing(repo)["notes"][0]
+    assert note["path"] == f"{custom}/ci.md" and cards.read(repo, note["path"])["ok"]
+
+
+def test_windows_line_ends_are_read_and_kept():
+    crlf = NOTE.replace("\n", "\r\n")
+    fields, body = notes.parse(crlf)
+    assert fields["description"] == "CI only runs on Fridays" and body.startswith("\nCI only runs")
+    edited = notes.render(crlf, description="CI on Mondays")
+    assert "description: CI on Mondays\r\n" in edited and "\n" not in edited.replace("\r\n", "")
+    assert edited.count("---") == 2  # no second frontmatter block
+
+
+@pytest.mark.parametrize(
+    "written,read",
+    [
+        ("description: >-\n  a long\n  folded one\n", "a long folded one"),
+        ("description: |\n  line one\n  line two\n", "line one\nline two"),
+        ("description: first\n  and second\n", "first and second"),
+        ('description: "quoted\n  over two"\n', "quoted over two"),
+    ],
+)
+def test_a_description_over_several_lines_reads_whole_and_is_rewritten_on_one(written, read):
+    text = f"---\nname: x\n{written}metadata:\n  type: user\n---\n\nbody\n"
+    assert notes.parse(text)[0] == {"name": "x", "description": read, "type": "user"}
+    edited = notes.render(text, description="new: one line")
+    assert edited == '---\nname: x\ndescription: "new: one line"\nmetadata:\n  type: user\n---\n\nbody\n'

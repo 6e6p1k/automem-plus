@@ -34,3 +34,9 @@ test("quotes are escaped in the note to Claude", () => {
   const line = summary({ before: CARD, after: { ...CARD, description: 'She said "no"' } });
   expect(line).toContain('description "She said \\"no\\""');
 });
+
+test("a note Claude wrote again after the user deleted it is said so", () => {
+  const line = summary({ before: CARD, after: "deleted", rewritten: true });
+  expect(line).toContain("while you were working");
+  expect(line).toContain("Ask the user whether to keep");
+});

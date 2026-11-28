@@ -131,3 +131,15 @@ test("a block that can't fit at all still leaves the ellipsis on the one before"
   expect(cut).toBe(true);
   expect(text).toBe("One two. …");
 });
+
+test("a heading keeps a # that ends a word, and drops a closing run", () => {
+  expect(plainText("## Using C#")).toBe("Using C#");
+  expect(plainText("## Title ##")).toBe("Title");
+  expect(clampMarkdown("## Using C#\n\nbody", 4, 40, "terminal").text).toBe("## Using C#\n\nbody");
+});
+
+test("a four-backtick block isn't closed by three backticks inside it", () => {
+  const src = "````md\n```js\nx()\n```\n````\n\nafter";
+  expect(clampMarkdown(src, 20, 40, "terminal").text).toBe(src);
+  expect(plainText(src)).toBe("```js x() ``` after");
+});
