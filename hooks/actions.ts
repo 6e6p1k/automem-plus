@@ -1,24 +1,25 @@
 // hooks/actions.ts: what the cards and the viewer do, and the note Claude gets about the user's edits.
 //
-// Notes and overrides are keyed by the note's path inside the memory folder (`ci.md`), which a tool row
-// and the viewer spell the same way even when they reach the folder through different paths.
+// Notes are keyed by their path inside the memory folder (`ci.md`), which a tool row and the viewer spell
+// the same way even when they reach the folder through different paths. One atom holds what the mod knows
+// of each note, and every view reads it: a change shows on its card and in the viewer at once.
 
 import { atom, read, update, type EngineInterface } from "claude-code";
-import type { Editing, Listing, NoteCard, Override, PendingChange } from "../types";
+import type { Editing, Listing, NoteCard, NoteState, PendingChange } from "../types";
 import { firstLine, type DeleteResult, type EditResult, type ListResult, type NoteChange } from "./card-type";
 import { readCardNow } from "./load-card";
 import { cardJson, mention, projectInfo } from "./paths";
 
-const overrides = atom(
-  { plugin: "automem-plus", key: "overrides" } as const,
-  {} as Record<string, Override>,
-  { shape: "overrides-1" },
+const notes = atom(
+  { plugin: "automem-plus", key: "notes" } as const,
+  {} as Record<string, NoteState>,
+  { shape: "notes-1" },
 );
 const editing = atom({ plugin: "automem-plus", key: "editing" } as const, null as Editing, { shape: "editing-1" });
 const listing = atom(
   { plugin: "automem-plus", key: "listing" } as const,
   null as Listing | null,
-  { shape: "listing-1" },
+  { shape: "listing-2" },
 );
 
 type $ = EngineInterface;
@@ -33,22 +34,16 @@ function toastFailure($: $, what: string, reason: string) {
   $.ui.toast(`${what}: ${firstLine(reason)}`);
 }
 
-function setOverride($: $, file: string, value: Override | undefined) {
-  return update($, overrides, (o): Record<string, Override> =>
-    value === undefined ? (file in o ? without(o, file) : o) : { ...o, [file]: value },
+// Shows one note's new state everywhere: a card, deleted, or unknown (a failed read: its row reads it
+// again). The viewer's file list gains or loses it too, so a single change doesn't need a rescan.
+async function showNote($: $, file: string, state: NoteState | undefined) {
+  await update($, notes, (n): Record<string, NoteState> =>
+    state === undefined ? (file in n ? without(n, file) : n) : { ...n, [file]: state },
   );
-}
-
-// Puts one note's new state into the viewer's listing (or takes it out), so a single change doesn't need
-// a rescan of the folder. A listing that was never loaded stays unloaded.
-function patchListing($: $, file: string, card: NoteCard | undefined) {
-  return update($, listing, (l): Listing | null => {
-    if (l === null || !l.on) return l;
-    const old = l.notes.find((n) => n.card.file === file);
-    const others = l.notes.filter((n) => n.card.file !== file);
-    const path = old?.path ?? `${l.folder.replace(/\/$/, "")}/${file}`;
-    const notes = card ? [...others, { path, card }].sort((a, b) => a.card.file.localeCompare(b.card.file)) : others;
-    return { ...l, notes };
+  const present = state !== undefined && state !== "deleted";
+  await update($, listing, (l): Listing | null => {
+    if (l === null || !l.on || l.files.includes(file) === present) return l;
+    return { ...l, files: present ? [...l.files, file].sort() : l.files.filter((f) => f !== file) };
   });
 }
 
@@ -65,13 +60,6 @@ export function reloadIfStale($: $) {
   if (!listingStale) return;
   listingStale = false;
   void reloadListing($);
-}
-
-// Shows one note's new state on every card and in the viewer: a card, deleted, or unknown (a failed read:
-// the row reads it again and the viewer drops it until its next reload).
-async function showNote($: $, file: string, state: NoteCard | "deleted" | undefined) {
-  await setOverride($, file, state === undefined ? undefined : state === "deleted" ? { kind: "deleted" } : { kind: "card", card: state });
-  await patchListing($, file, state === "deleted" ? undefined : state);
 }
 
 let lastStarted = 0;
@@ -95,7 +83,14 @@ export async function reloadListing($: $, force = false, opened = false) {
   const json = JSON.stringify(fresh);
   if (json === lastListingJson && !force) return;
   lastListingJson = json;
-  await update($, listing, (): Listing | null => fresh);
+  if (fresh.on) {
+    const { notes: cards, ...meta } = fresh;
+    await update($, notes, (n): Record<string, NoteState> => ({
+      ...n,
+      ...Object.fromEntries(cards.map(({ card }) => [card.file, card])),
+    }));
+    await update($, listing, (): Listing | null => ({ ...meta, files: cards.map(({ card }) => card.file) }));
+  } else await update($, listing, (): Listing | null => fresh);
 }
 
 function tell($: $, text: string) {
@@ -182,7 +177,7 @@ export async function startEditing($: $, rowId: string, path: string, mode: "edi
     toastFailure($, "Can't open this note", card.reason);
     return;
   }
-  await showNote($, card.file, card); // the viewer's form reads the listing
+  await showNote($, card.file, card); // the form, on a row or in the viewer, reads it
   await update($, editing, (): Editing => ({ rowId, path, mode }));
 }
 

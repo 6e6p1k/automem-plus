@@ -2,7 +2,7 @@
 // date, what's wrong with MEMORY.md, and how sync stands.
 
 import { atom, read, update, type EngineInterface, type Register, type RenderElement } from "claude-code";
-import type { Editing, Listing, NoteCard, OpenListing, Viewer } from "../types";
+import type { Editing, Listing, NoteCard, NoteState, Viewer } from "../types";
 import { reloadIfStale, reloadListing } from "./actions";
 import { cardActions, type FormUi } from "./card-form";
 import { firstLine, headline } from "./card-type";
@@ -21,7 +21,12 @@ const PAGE = 20;
 const listing = atom(
   { plugin: "automem-plus", key: "listing" } as const,
   null as Listing | null,
-  { shape: "listing-1" },
+  { shape: "listing-2" },
+);
+const notes = atom(
+  { plugin: "automem-plus", key: "notes" } as const,
+  {} as Record<string, NoteState>,
+  { shape: "notes-1" },
 );
 const editing = atom({ plugin: "automem-plus", key: "editing" } as const, null as Editing, { shape: "editing-1" });
 // Bump a shape tag whenever its type changes, so a hot reload ignores values stored in the old shape.
@@ -31,7 +36,7 @@ const viewer = atom(
   { shape: "viewer-1" },
 );
 
-type Entry = OpenListing["notes"][number];
+type Entry = { path: string; card: NoteCard };
 
 const GROUPS: [string, string][] = [
   ["user", "About you"],
@@ -106,7 +111,7 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
     reloadIfStale($);
     const ui = $.ui.resolve(e);
     const { Box, Text, Button, Input } = ui;
-    const data = await read($, listing);
+    const [data, known] = await Promise.all([read($, listing), read($, notes)]);
     const v = await read($, viewer);
     const open = await read($, editing);
     const pointer = hasPointer(e.surface);
@@ -141,8 +146,13 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
     const searching = q !== "";
     const stale = new Set(data.stale);
     const unindexed = new Set(data.index.exists ? data.index.missing : []);
-    const current = data.notes.find((n) => n.card.kind === "handoff" && n.card.current);
-    const shown = data.notes.filter((n) => matches(n.card, q) && (searching || n !== current));
+    // The listed files with what's known of each now: the same cards the tool rows draw.
+    const entries: Entry[] = data.files.flatMap((file) => {
+      const card = known[file];
+      return card && card !== "deleted" ? [{ path: `${data.folder}/${file}`, card }] : [];
+    });
+    const current = entries.find((n) => n.card.kind === "handoff" && n.card.current);
+    const shown = entries.filter((n) => matches(n.card, q) && (searching || n !== current));
 
     const fullCard = (entry: Entry, fullBody = true): RenderElement => {
       const rowId = `viewer:${entry.card.file}`;
@@ -289,7 +299,7 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
     const indexSection = (): RenderElement | null => {
       const { exists, missing, dangling } = data.index;
       const lines: string[] = [];
-      if (!exists && data.notes.length > 0) lines.push("MEMORY.md is missing, so Claude doesn't see any note at session start.");
+      if (!exists && entries.length > 0) lines.push("MEMORY.md is missing, so Claude doesn't see any note at session start.");
       if (exists && missing.length) lines.push(`MEMORY.md has no line for ${missing.join(", ")}.`);
       if (dangling.length) lines.push(`MEMORY.md points at notes that are gone: ${dangling.join(", ")}.`);
       if (lines.length === 0) return null;
@@ -326,8 +336,8 @@ export const registerViewer = (on: Parameters<Register>[0]) => {
             <Text {...text("text-heading font-semibold truncate")}>{data.project}</Text>
             <Text {...text("dim text-caption")}>
               {searching
-                ? `${shown.length} of ${notesCount(data.notes.length)} match`
-                : `${notesCount(data.notes.length)} in auto memory`}
+                ? `${shown.length} of ${notesCount(entries.length)} match`
+                : `${notesCount(entries.length)} in auto memory`}
             </Text>
           </Box>
           {syncIndicator(ui, data.sync, reconcileButton, pointer)}

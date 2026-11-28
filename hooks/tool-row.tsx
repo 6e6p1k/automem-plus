@@ -1,7 +1,7 @@
 // hooks/tool-row.tsx: a card under every Write or Edit of this project's auto-memory notes.
 
 import { atom, read, type EngineInterface, type Register } from "claude-code";
-import type { Editing, Override } from "../types";
+import type { Editing, NoteState } from "../types";
 import { afterModelWrite } from "./actions";
 import { cardActions, type FormUi } from "./card-form";
 import { hasPointer, renderCard, type CardView } from "./card-view";
@@ -10,10 +10,10 @@ import { INDEX_FILE, notePath, projectInfo } from "./paths";
 import { box } from "./tw";
 import { VIEWER_PANE, viewerPlace } from "./viewer";
 
-const overrides = atom(
-  { plugin: "automem-plus", key: "overrides" } as const,
-  {} as Record<string, Override>,
-  { shape: "overrides-1" },
+const notes = atom(
+  { plugin: "automem-plus", key: "notes" } as const,
+  {} as Record<string, NoteState>,
+  { shape: "notes-1" },
 );
 const editing = atom({ plugin: "automem-plus", key: "editing" } as const, null as Editing, { shape: "editing-1" });
 
@@ -95,11 +95,11 @@ export const registerToolRow = (on: Parameters<Register>[0]) => {
     } else if (file === INDEX_FILE) {
       view = indexChange(tool, input);
     } else {
-      const override = (await read($, overrides))[file];
-      if (override?.kind === "deleted") {
+      const known = (await read($, notes))[file];
+      if (known === "deleted") {
         view = { kind: "deleted", where: file };
       } else {
-        const card = override?.kind === "card" ? override.card : await loadCard($, tool_use_id, path);
+        const card = known ?? (await loadCard($, tool_use_id, path));
         if (!card.ok) {
           view = { kind: "unreadable", where: file, reason: card.reason };
         } else {
