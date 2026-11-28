@@ -1,0 +1,220 @@
+// hooks/actions.ts: what the cards and the viewer do, and the note Claude gets about the user's edits.
+//
+// Notes and overrides are keyed by the note's path inside the memory folder (`ci.md`), which a tool row
+// and the viewer spell the same way even when they reach the folder through different paths.
+
+import { atom, read, update, type EngineInterface } from "claude-code";
+import type { Editing, Listing, NoteCard, Override, PendingChange } from "../types";
+import { firstLine, type DeleteResult, type EditResult, type ListResult, type NoteChange } from "./card-type";
+import { readCardNow } from "./load-card";
+import { cardJson } from "./paths";
+
+const overrides = atom(
+  { plugin: "automem-plus", key: "overrides" } as const,
+  {} as Record<string, Override>,
+  { shape: "overrides-1" },
+);
+const editing = atom({ plugin: "automem-plus", key: "editing" } as const, null as Editing, { shape: "editing-1" });
+const listing = atom(
+  { plugin: "automem-plus", key: "listing" } as const,
+  null as Listing | null,
+  { shape: "listing-1" },
+);
+
+type $ = EngineInterface;
+type Pending = Record<string, PendingChange>;
+
+const without = <T>(record: Record<string, T>, key: string): Record<string, T> => {
+  const { [key]: _, ...rest } = record;
+  return rest;
+};
+
+function toastFailure($: $, what: string, reason: string) {
+  $.ui.toast(`${what}: ${firstLine(reason)}`);
+}
+
+function setOverride($: $, file: string, value: Override | undefined) {
+  return update($, overrides, (o): Record<string, Override> =>
+    value === undefined ? (file in o ? without(o, file) : o) : { ...o, [file]: value },
+  );
+}
+
+// Puts one note's new state into the viewer's listing (or takes it out), so a single change doesn't need
+// a rescan of the folder. A listing that was never loaded stays unloaded.
+function patchListing($: $, file: string, card: NoteCard | undefined) {
+  return update($, listing, (l): Listing | null => {
+    if (l === null || !l.on) return l;
+    const old = l.notes.find((n) => n.card.file === file);
+    const others = l.notes.filter((n) => n.card.file !== file);
+    const path = old?.path ?? `${l.folder.replace(/\/$/, "")}/${file}`;
+    const notes = card ? [...others, { path, card }].sort((a, b) => a.card.file.localeCompare(b.card.file)) : others;
+    return { ...l, notes };
+  });
+}
+
+let lastStarted = 0;
+let lastApplied = 0;
+let lastListingJson = "";
+
+// Reads the folder again for the viewer. Until the viewer has loaded once, only a forced reload (opening
+// it, ↻) runs. A result is dropped only if a newer one has already been stored, an unchanged result isn't
+// stored again (that would redraw the viewer for nothing), and a failed read keeps the last listing; it
+// says why only when the user asked for the reload.
+export async function reloadListing($: $, force = false, opened = false) {
+  if (!force && (await read($, listing)) === null) return;
+  const run = ++lastStarted;
+  const fresh = await cardJson<ListResult>($, ["list", await $.session.cwd(), ...(opened ? ["--opened"] : [])]);
+  if (run < lastApplied) return;
+  if (!fresh.ok) {
+    if (force) toastFailure($, "Couldn't read the memory", fresh.reason);
+    return;
+  }
+  lastApplied = run;
+  const json = JSON.stringify(fresh);
+  if (json === lastListingJson && !force) return;
+  lastListingJson = json;
+  await update($, listing, (): Listing | null => fresh);
+}
+
+function tell($: $, text: string) {
+  return $.session.append({ message: { type: "user", content: [{ type: "text", text }] } });
+}
+
+function describe(card: NoteCard) {
+  const type = card.type ? `type ${card.type}, ` : "";
+  return `${type}description ${JSON.stringify(card.description)}, body ${JSON.stringify(card.body)}`;
+}
+
+// Pending changes live in $.store (kept on disk) under the session's id, so a restart or resume keeps them.
+async function pendingKey($: $) {
+  return `pending:${await $.session.id()}`;
+}
+
+async function readPending($: $): Promise<Pending> {
+  return ((await $.store.get(await pendingKey($))) ?? {}) as Pending;
+}
+
+async function writePending($: $, value: Pending) {
+  const key = await pendingKey($);
+  if (Object.keys(value).length === 0) await $.store.delete(key);
+  else await $.store.set(key, value);
+}
+
+async function queue($: $, before: NoteCard, after: NoteCard | "deleted") {
+  const p = await readPending($);
+  await writePending($, { ...p, [before.file]: { before: p[before.file]?.before ?? before, after } });
+}
+
+export function summary({ before, after }: PendingChange): string | undefined {
+  if (after === "deleted") {
+    return (
+      `- deleted ${before.file} and its MEMORY.md line (it was: ${describe(before)}). ` +
+      "Don't rely on it, and don't save it again unless the user asks."
+    );
+  }
+  if (after.description === before.description && after.body === before.body && after.type === before.type) {
+    return undefined;
+  }
+  return `- edited ${before.file}. It was: ${describe(before)}. It is now: ${describe(after)}. Treat the new text as correct.`;
+}
+
+// Puts back what a failed flush took, keeping the oldest `before` for notes changed again meanwhile.
+export function restore(taken: Pending, current: Pending): Pending {
+  const merged: Pending = { ...taken };
+  for (const [file, change] of Object.entries(current)) {
+    const old = taken[file];
+    merged[file] = old ? { before: old.before, after: change.after } : change;
+  }
+  return merged;
+}
+
+// On the user's next prompt: one note to Claude about every hand edit since its last turn.
+export async function flushPending($: $) {
+  const taken = await readPending($);
+  await writePending($, {});
+  const lines = Object.values(taken)
+    .map(summary)
+    .filter((line): line is string => line !== undefined);
+  if (lines.length === 0) return;
+
+  let refused: string | undefined;
+  try {
+    const sent = await tell(
+      $,
+      `Since your last turn, the user changed auto-memory notes by hand (from the automem-plus cards):\n${lines.join("\n")}`,
+    );
+    refused = sent.deny;
+  } catch (err) {
+    refused = String(err);
+  }
+  if (refused !== undefined) {
+    await writePending($, restore(taken, await readPending($)));
+    throw new Error(refused);
+  }
+}
+
+// Opens Edit or Delete with the note as it is on disk now, not as the card first drew it.
+export async function startEditing($: $, rowId: string, path: string, mode: "edit" | "confirm-delete") {
+  const card = await readCardNow($, path);
+  if (!card.ok) {
+    toastFailure($, "Can't open this note", card.reason);
+    return;
+  }
+  await setOverride($, card.file, { kind: "card", card });
+  await update($, editing, (): Editing => ({ rowId, path, mode }));
+}
+
+export function closeEditing($: $) {
+  return update($, editing, (): Editing => null);
+}
+
+// After Claude's own Write or Edit: show the note as it is now, forget the user's queued change (Claude
+// had to read the file to write it), and close a form left open on that note.
+export async function afterModelWrite($: $, path: string, file: string) {
+  const card = await readCardNow($, path);
+  await setOverride($, file, card.ok ? { kind: "card", card } : undefined);
+  await patchListing($, file, card.ok ? card : undefined);
+  const p = await readPending($);
+  if (file in p) await writePending($, without(p, file));
+  await update($, editing, (e): Editing => (e?.path === path ? null : e));
+}
+
+// What a successful edit or delete does next: show it everywhere, queue it for Claude, close the form.
+async function afterUserChange($: $, before: NoteCard, after: NoteCard | "deleted") {
+  await setOverride($, before.file, after === "deleted" ? { kind: "deleted" } : { kind: "card", card: after });
+  await patchListing($, before.file, after === "deleted" ? undefined : after);
+  await queue($, before, after);
+  await closeEditing($);
+  $.ui.toast(`Memory note ${after === "deleted" ? "deleted" : "updated"}. Claude hears about it with your next message.`);
+}
+
+export async function changeNote($: $, path: string, before: NoteCard, change: NoteChange): Promise<boolean> {
+  if (change.description === undefined && change.body === undefined && change.type === undefined) {
+    await closeEditing($);
+    return true;
+  }
+  const r = await cardJson<EditResult>(
+    $,
+    ["change", await $.session.cwd(), path],
+    JSON.stringify({ ...change, expected: before.stamp }),
+  );
+  if (!r.ok) {
+    toastFailure($, "Not saved", r.reason);
+    return false;
+  }
+  await afterUserChange($, before, r.card);
+  return true;
+}
+
+export async function deleteNote($: $, path: string, card: NoteCard) {
+  const r = await cardJson<DeleteResult>(
+    $,
+    ["delete", await $.session.cwd(), path],
+    JSON.stringify({ expected: card.stamp }),
+  );
+  if (!r.ok) {
+    toastFailure($, "Not deleted", r.reason);
+    return;
+  }
+  await afterUserChange($, card, "deleted");
+}

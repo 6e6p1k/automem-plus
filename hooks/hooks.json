@@ -1,5 +1,6 @@
 {
-  "description": "automem-plus: handoff and passing-facts rules for built-in auto memory, a staleness nudge, usage log, sync",
+  "modules": ["./register.tsx"],
+  "description": "automem-plus: handoff and passing-facts rules for built-in auto memory, a staleness nudge, usage log, sync; the module draws the memory cards and viewer",
   "hooks": {
     "SessionStart": [
       {"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/session_start.py\"", "timeout": 15}]}
