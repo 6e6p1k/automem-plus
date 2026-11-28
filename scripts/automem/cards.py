@@ -184,6 +184,7 @@ def root_info(cwd):
             "handoff": project.handoff,
             "project": os.path.basename(project.root),
             "branch": project.branch or "",
+            "home": os.path.expanduser("~"),
         }
     return out
 
@@ -218,11 +219,64 @@ def sync_info(project):
     waiting = {}
     for entry in reconcile.unreconciled(project.root):
         waiting[entry["file"]] = entry.get("kept", "")
-    return {
+    out = {
         "on": on,
         "why": why,
         "lines": status.sync_lines("Last sync", mine) if mine else [],
         "waiting": [{"file": f, "kept": k} for f, k in sorted(waiting.items())],
+    }
+    if mine:
+        out["last"] = {
+            "ts": mine.get("ts", 0),
+            "push": mine.get("push"),
+            "fetched": mine.get("fetched") is not False,
+            "conflicts": mine.get("conflicts") or [],
+            "skipped": mine.get("skipped") or [],
+        }
+    if store.store_ready():
+        out["remote"] = store.has_remote()
+        out["store"] = store_place(project.root)
+    return out
+
+
+REMOTE_WEB = re.compile(
+    r"^(?:[\w.+-]+@|ssh://(?:[\w.+-]+@)?|https?://(?:[^@/]+@)?)([\w.-]+)(?::\d+)?[:/](.+?)(?:\.git)?/?$"
+)
+
+
+def web_url(remote):
+    """The page of a git remote on its host (https://github.com/owner/repo), or "" for a local path."""
+    match = REMOTE_WEB.match(remote.strip())
+    return f"https://{match.group(1)}/{match.group(2)}" if match else ""
+
+
+TREE_PATHS = {"github.com": "tree", "gitlab.com": "-/tree", "bitbucket.org": "src", "codeberg.org": "src/branch"}
+
+
+def folder_url(web, branch, sub):
+    """A folder's page in the repo, on hosts whose layout is known; "" elsewhere (a self-hosted one)."""
+    host = web.split("/")[2] if web.count("/") >= 3 else ""
+    tree = TREE_PATHS.get(host)
+    if not (tree and sub and branch and branch != "HEAD"):
+        return ""
+    return f"{web}/{tree}/{branch}/{sub}"
+
+
+def store_place(root):
+    """Where this project's notes go: the store's folder, its remote and the project's folder in it."""
+    folder = state.store_dir()
+    remote = gitrepo.git("remote", "get-url", "origin", cwd=folder, timeout=5).stdout.strip()
+    branch = gitrepo.git("rev-parse", "--abbrev-ref", "HEAD", cwd=folder, timeout=5).stdout.strip()
+    key = gitrepo.remote_key(root)
+    sub = store.folder_name(key) if key else ""
+    web = web_url(remote) if remote else ""
+    home = os.path.expanduser("~")
+    return {
+        "path": "~" + folder[len(home) :] if folder.startswith(home + os.sep) else folder,
+        "remote": re.sub(r"^(\w+://)[^@/]+@", r"\1", remote),  # a token in the URL never reaches the screen
+        "web": web,
+        "folder": sub,
+        "folderWeb": folder_url(web, branch, sub),
     }
 
 

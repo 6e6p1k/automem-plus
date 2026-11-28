@@ -5,7 +5,21 @@ import sys
 import time
 
 import pytest
-from automem import cards, claudecode, commands, constants, gitrepo, handoff, notefiles, plugin, review, state, usage
+from automem import (
+    cards,
+    claudecode,
+    commands,
+    constants,
+    gitrepo,
+    handoff,
+    notefiles,
+    plugin,
+    review,
+    state,
+    store,
+    sync,
+    usage,
+)
 from helpers import FAKE_API_KEY_LINE, SCRIPTS, git, read, run_hook, write
 
 NOTE = """---
@@ -191,3 +205,29 @@ def test_review_judges_the_widgets_once_the_log_is_a_month_old(env):
     assert review.verdict(plugin.features()["memory_ui"], unused.value, unused.sample).startswith("retire?")
     used = review.metrics([*old, {"ts": now - 60, "feature": "memory_ui", "event": "opened"}], now)["memory_ui"]
     assert review.verdict(plugin.features()["memory_ui"], used.value, used.sample) == "keep"
+
+
+def test_web_and_folder_links_for_the_stores_host():
+    assert cards.web_url("git@github.com:Me/Store.git") == "https://github.com/Me/Store"
+    assert cards.web_url("https://token@github.com/Me/Store.git") == "https://github.com/Me/Store"
+    assert cards.web_url("ssh://git@gitlab.com:2222/a/b.git") == "https://gitlab.com/a/b"
+    assert cards.web_url("/srv/git/store.git") == ""
+    assert cards.folder_url("https://github.com/Me/S", "main", "x") == "https://github.com/Me/S/tree/main/x"
+    assert cards.folder_url("https://gitlab.com/Me/S", "main", "x") == "https://gitlab.com/Me/S/-/tree/main/x"
+    assert cards.folder_url("https://git.corp.example/Me/S", "main", "x") == ""  # an unknown host's layout
+    assert cards.folder_url("https://github.com/Me/S", "HEAD", "x") == ""  # a detached store
+
+
+def test_listing_says_where_and_when_this_project_synced(repo, folder):
+    store.create_store("init")
+    store.add_owner("me")
+    sync.run(repo, lock_wait=1)
+    info = cards.listing(repo)["sync"]
+    assert info["on"] and info["remote"] is False
+    assert info["last"]["push"] is None and info["last"]["fetched"] and info["last"]["ts"] > 0
+    assert info["store"]["folder"] == "github.com__me__tally" and info["store"]["web"] == ""
+    assert info["store"]["path"].endswith("store")
+    git("remote", "add", "origin", "https://user:secret@github.com/me/memory-store.git", cwd=state.store_dir())
+    place = cards.listing(repo)["sync"]["store"]
+    assert place["remote"] == "https://github.com/me/memory-store.git"  # the credentials never reach the screen
+    assert place["web"] == "https://github.com/me/memory-store"
