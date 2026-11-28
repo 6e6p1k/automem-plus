@@ -46,3 +46,26 @@ def test_settings_precedence_and_disable(repo, env, monkeypatch):
     assert claudecode.memory_dir(repo) == os.path.expanduser("~/custom-mem")
     monkeypatch.setenv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
     assert not claudecode.auto_memory_on(repo)
+
+
+def test_the_remote_is_read_again_once_the_repo_config_changes(repo):
+    from automem import gitrepo
+
+    assert gitrepo.remote_url(repo) == "git@github.com:Me/Tally.git"
+    calls = []
+    real = gitrepo.git
+    gitrepo.git = lambda *a, **k: calls.append(a) or real(*a, **k)
+    try:
+        assert gitrepo.remote_url(repo) == "git@github.com:Me/Tally.git" and calls == []  # cached
+        real("remote", "set-url", "origin", "git@github.com:Me/Other.git", cwd=repo)
+        assert gitrepo.remote_url(repo) == "git@github.com:Me/Other.git" and len(calls) == 1
+    finally:
+        gitrepo.git = real
+
+
+def test_repo_root_in_one_call_inside_and_outside_a_work_tree(repo, env):
+    from automem import gitrepo
+
+    assert gitrepo.repo_root(repo) == repo
+    assert gitrepo.repo_root(os.path.join(repo, ".git")) is None  # inside .git is no work tree
+    assert gitrepo.repo_root(str(env)) is None
