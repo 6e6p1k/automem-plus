@@ -31,19 +31,17 @@ def run(root, push_now=False, lock_wait=60, fetch_timeout=20, naming_confirmed=F
         return None
     try:
         transport.clear_stale_git_locks()
-        fetched = transport.fetch_and_fast_forward(fetch_timeout)
+        fetched, ahead = transport.fetch_and_fast_forward(fetch_timeout)
         report = merge_both(root, key, local)
         report.fetched = fetched
-        report.push = None if transport.commit(key) else "commit failed"
-        if report.push is None and store.has_remote():
-            if push_now:
-                report.push = transport.push(report)
-                if report.push == "pushed after merge":
-                    merge_again(root, key, local, report)
-            elif transport.unpushed() == 0:
-                # a sync that doesn't push (the one at session start) and had nothing new: the store already
-                # matches its remote, and saying "not pushed yet" would hide that the last push went through
-                report.push = "up to date"
+        committed = transport.commit(key)
+        report.push = None if committed else "commit failed"
+        if report.push is None and push_now and store.has_remote():
+            report.push = transport.push(report)
+            if report.push == "pushed after merge":
+                merge_again(root, key, local, report)
+        elif report.push is None and not push_now:
+            report.push = unpushed_state(root, committed == "clean" and ahead == 0)
     finally:
         lock.release()
     record(root, report)
@@ -76,6 +74,19 @@ def status_path(rid):
 
 def lost_copy_log():
     return os.path.join(state.state_dir(), "lost_copies.jsonl")
+
+
+NOT_PUSHED = ("push failed", "conflict")  # a push that went wrong, still unpushed until a push succeeds
+
+
+def unpushed_state(root, nothing_waits):
+    """What a sync that doesn't push (the one at session start) records for the push. Nothing waiting:
+    "up to date", rather than "not pushed yet" over the last push that went through. Commits waiting after
+    a push that failed: that failure again, so its warning stays until a push succeeds. Else None."""
+    if nothing_waits:
+        return "up to date"
+    previous = jsonfile.read_json(status_path(gitrepo.repo_hash(root)), {}) or {}
+    return previous.get("push") if previous.get("push") in NOT_PUSHED else None
 
 
 def record(root, report):

@@ -18,7 +18,7 @@ def ago(ts, now=None):
 OK, WARN, IDLE = "✅", "⚠️", "⚪"  # each status line starts with one: fine, needs a look, nothing there yet
 PUSH_TEXT = {
     None: (IDLE, "committed here, not pushed yet"),
-    "up to date": (OK, "nothing new to push; the store matches its remote"),
+    "up to date": (OK, "nothing waiting to be pushed"),
     "pushed": (OK, "pushed"),
     "pushed after merge": (OK, "pushed after merging another machine's changes"),
     "push failed": (WARN, "push failed"),

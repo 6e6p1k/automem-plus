@@ -24,20 +24,27 @@ def clear_stale_git_locks():
 
 
 def fetch_and_fast_forward(timeout):
-    """Bring the store up to date when that's a fast-forward. Never merges here."""
+    """Bring the store up to date when that's a fast-forward. Never merges here. Returns (fetched, ahead):
+    whether the remote was reached (True when there's none to reach), and how many store commits the
+    remote doesn't have yet, or None when there's no remote or upstream. When the fetch fails, the count is
+    against the remote as last fetched, which can only have fewer commits than the remote itself."""
     if not store.has_remote() or not store.has_upstream():
-        return True
+        return True, None
     store_path = state.store_dir()
-    if gitrepo.git("fetch", "-q", "origin", cwd=store_path, timeout=timeout).returncode != 0:
-        return False
-    behind = gitrepo.git("rev-list", "--count", "HEAD..@{u}", cwd=store_path, timeout=5).stdout.strip()
+    fetched = gitrepo.git("fetch", "-q", "origin", cwd=store_path, timeout=timeout).returncode == 0
     ahead = gitrepo.git("rev-list", "--count", "@{u}..HEAD", cwd=store_path, timeout=5).stdout.strip()
-    if behind not in ("", "0") and ahead in ("", "0"):
-        return gitrepo.git("merge", "-q", "--ff-only", "@{u}", cwd=store_path, timeout=10).returncode == 0
-    return True
+    ahead = int(ahead) if ahead.isdigit() else None
+    if not fetched:
+        return False, ahead
+    behind = gitrepo.git("rev-list", "--count", "HEAD..@{u}", cwd=store_path, timeout=5).stdout.strip()
+    if behind not in ("", "0") and ahead == 0:
+        return gitrepo.git("merge", "-q", "--ff-only", "@{u}", cwd=store_path, timeout=10).returncode == 0, 0
+    return True, ahead
 
 
 def commit(key):
+    """ "made" (a commit was made) or "clean" (nothing to commit) once everything under automem/ is
+    committed; False when it isn't."""
     store_path = state.store_dir()
     store.ensure_attributes()
     if gitrepo.git("add", "-A", "--", "automem", ".gitattributes", cwd=store_path).returncode != 0:
@@ -46,7 +53,9 @@ def commit(key):
     if staged and gitrepo.git(*store.GIT_ID, "commit", "-q", "-m", f"automem: {key}", cwd=store_path).returncode != 0:
         return False
     # committed only if nothing under automem/ is left uncommitted
-    return not gitrepo.git("status", "--porcelain", "--", "automem", ".gitattributes", cwd=store_path).stdout.strip()
+    if gitrepo.git("status", "--porcelain", "--", "automem", ".gitattributes", cwd=store_path).stdout.strip():
+        return False
+    return "made" if staged else "clean"
 
 
 def show(stage, path):
@@ -92,12 +101,6 @@ def merge_upstream(report):
     return True
 
 
-def unpushed():
-    """How many store commits its remote doesn't have yet, or None when there's no upstream to compare."""
-    out = gitrepo.git("rev-list", "--count", "@{u}..HEAD", cwd=state.store_dir(), timeout=10)
-    return int(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip().isdigit() else None
-
-
 def push(report):
     """'pushed', 'pushed after merge', 'conflict' (the merge couldn't be settled), or 'push failed'."""
     store_path = state.store_dir()
@@ -108,6 +111,9 @@ def push(report):
         return "pushed"
     if gitrepo.git("fetch", "-q", "origin", cwd=store_path, timeout=30).returncode != 0:
         return "push failed"
+    behind = gitrepo.git("rev-list", "--count", "HEAD..@{u}", cwd=store_path, timeout=5).stdout.strip()
+    if behind in ("", "0"):
+        return "push failed"  # nothing new on the remote, so it wasn't rejected for that: no merge can help
     if not merge_upstream(report):
         return "conflict"
     return (
