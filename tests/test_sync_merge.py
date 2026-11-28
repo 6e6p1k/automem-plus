@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import time
 
-from automem import claudecode, locks, merge, store, sync
+from automem import claudecode, locks, merge, state, store, sync
 from helpers import FAKE_API_KEY_LINE, FAKE_PASSWORD_LINE, git, read, run_hook, write
 
 
@@ -185,6 +185,10 @@ def test_lock_works_without_fcntl(env, monkeypatch):
     first.release()
 
 
+def git_out(*args, cwd):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True).stdout.strip()
+
+
 def test_a_sync_that_doesnt_push_says_up_to_date_when_nothing_waits(machines):
     from automem import status
 
@@ -193,6 +197,40 @@ def test_a_sync_that_doesnt_push_says_up_to_date_when_nothing_waits(machines):
     assert a.sync().push == "pushed"
     quiet = sync.run(a.repo, push_now=False, lock_wait=1)  # the session-start sync, with nothing new
     assert quiet.push == "up to date" and status.project_sync(a.repo)["problem"] == ""
+    assert status.push_result({"push": "up to date"}) == (status.OK, "nothing waiting to be pushed")
     a.write("deploy.md", "Deploy to orchid\n")
     waiting = sync.run(a.repo, push_now=False, lock_wait=1)  # something new, committed and not pushed
     assert waiting.push is None and status.project_sync(a.repo)["problem"] == "Not pushed yet"
+
+
+def test_offline_with_nothing_waiting_is_still_up_to_date(machines):
+    from automem import status
+
+    a = machines("a")
+    a.use().write("ci.md", "CI on Fridays\n")
+    assert a.sync().push == "pushed"
+    url = git_out("remote", "get-url", "origin", cwd=state.store_dir())
+    git("remote", "set-url", "origin", "/nowhere/store.git", cwd=state.store_dir())
+    offline = sync.run(a.repo, push_now=False, lock_wait=1)
+    assert offline.fetched is False and offline.push == "up to date"  # the last fetch already had it all
+    assert status.project_sync(a.repo)["problem"] == "Store unreachable"
+    mark, words = status.push_result({"push": "up to date", "fetched": False})
+    assert mark == status.WARN and words == "nothing waiting to be pushed; the remote couldn't be reached"
+    git("remote", "set-url", "origin", url, cwd=state.store_dir())
+
+
+def test_a_failed_push_stays_shown_until_a_push_succeeds(machines):
+    from automem import status
+
+    a = machines("a")
+    a.use().write("ci.md", "CI on Fridays\n")
+    assert a.sync().push == "pushed"
+    url = git_out("remote", "get-url", "origin", cwd=state.store_dir())
+    git("remote", "set-url", "--push", "origin", "/nowhere/store.git", cwd=state.store_dir())  # fetch works, push fails
+    a.write("deploy.md", "Deploy to orchid\n")
+    assert a.sync().push == "push failed"
+    restart = sync.run(a.repo, push_now=False, lock_wait=1)  # the next session start, nothing new
+    assert restart.push == "push failed" and status.project_sync(a.repo)["problem"] == "Push failed"
+    git("remote", "set-url", "--push", "origin", url, cwd=state.store_dir())
+    assert a.sync().push == "pushed"
+    assert sync.run(a.repo, push_now=False, lock_wait=1).push == "up to date"

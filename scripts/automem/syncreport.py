@@ -23,8 +23,8 @@ class SyncReport:
     backups: list[str] = field(default_factory=list)  # paths of the copies saved before an overwrite
     lost: list[LostCopy] = field(default_factory=list)
     index_lines: list[str] = field(default_factory=list)  # MEMORY.md lines that are new to this machine
-    # None (committed, not pushed), "up to date" (not pushed, nothing to push), "pushed", "pushed after merge",
-    # "push failed", "conflict" or "commit failed"
+    # None (committed, not pushed), "up to date" (not pushed, nothing waiting to be), "pushed", "pushed after
+    # merge", "push failed", "conflict" (kept by later syncs that don't push until a push succeeds), "commit failed"
     push: Optional[str] = None
     fetched: bool = True  # False when the store's remote couldn't be reached
     rules: Optional["SyncReport"] = None  # the promoted rules' own merge, which rides along with every sync
