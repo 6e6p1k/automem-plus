@@ -44,16 +44,18 @@ def list_text(root):
 
 def promote(root, name):
     folder = claudecode.memory_dir(root)
-    name = os.path.basename(name if name.endswith(".md") else name + ".md")
+    # the note as the list names it: a file in the memory folder, or one in a folder inside it (sub/x.md)
+    name = os.path.normpath(name if name.endswith(".md") else name + ".md")
     path = os.path.join(folder, name)
-    if not os.path.isfile(path) or name == constants.INDEX_FILE:
+    inside = not (name.startswith("..") or os.path.isabs(name))
+    if not inside or not os.path.isfile(path) or os.path.islink(path) or name == constants.INDEX_FILE:
         return f"No note {name} in this project's memory. /automem-plus:promote lists the candidates."
     fields, body = notes.parse(_read(path))
     rules = claudecode.rules_dir()
-    target = os.path.join(rules, constants.RULE_PREFIX + name)
+    target = os.path.join(rules, constants.RULE_PREFIX + name.replace(os.sep, "-"))
     if os.path.exists(target):
         return f"{target} already exists, so nothing changed."
-    title = fields.get("description") or fields.get("name") or name[:-3]
+    title = fields.get("description") or fields.get("name") or os.path.basename(name)[:-3]
     os.makedirs(rules, exist_ok=True)
     with open(target, "w") as f:
         f.write(

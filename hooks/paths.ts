@@ -3,6 +3,12 @@
 import type { EngineInterface } from "claude-code";
 import { firstLine, type Failed } from "./card-type";
 
+// The folder card.py works out the project from: where the session started, or where /cd or a worktree
+// move took it. A shell cd doesn't move it, so the cards follow the same project as the plugin's hooks.
+export function sessionFolder($: EngineInterface): Promise<string> {
+  return $.session.root();
+}
+
 function cardScript($: EngineInterface): string {
   return `${$.plugin.root}/scripts/card.py`;
 }
@@ -33,7 +39,7 @@ export const RETRY_FAILED_AFTER_MS = 5000;
 let info: { answer: Promise<ProjectInfo | undefined>; until: number } | undefined;
 
 async function askInfo($: EngineInterface): Promise<ProjectInfo | undefined> {
-  const r = await cardJson<RootAnswer>($, ["root", await $.session.cwd()]);
+  const r = await cardJson<RootAnswer>($, ["root", await sessionFolder($)]);
   return r.ok ? { on: r.on, roots: r.roots ?? [], home: r.home ?? "" } : undefined;
 }
 

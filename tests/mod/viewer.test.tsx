@@ -1,5 +1,5 @@
 import { expect, mock, test } from "claude-code/testing";
-import { CARD, cardPy, PATH as CARD_PATH, type Call } from "./fixtures";
+import { CARD, cardPy, LISTING as LISTING_FIXTURE, PATH as CARD_PATH, type Call } from "./fixtures";
 
 const PANE = {
   plugin: "automem-plus",
@@ -182,5 +182,19 @@ test("an edit on a tool row's card shows in the viewer at once: both read the sa
   await ui.press({ key: "toggle:project" });
   expect(await ui.find({ type: "Button", text: /CI runs on Mondays/ })).toBeDefined();
   expect(calls.filter((c) => c.args[0] === "list").length).toBe(listReads); // no rescan was needed
+  await ui.unmount();
+});
+
+test("a folder that ends in a slash still gives each note one path", async ($, on) => {
+  const calls: Call[] = [];
+  cardPy(on, calls, { list: { ...LISTING_FIXTURE, folder: `${LISTING_FIXTURE.folder}/` } });
+  on("ui.open", () => ({ value: { isPlaced: true } }));
+  mock.store(on);
+  await $.command.run(RUN);
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  await ui.press({ key: "toggle:project" });
+  await ui.press({ key: "open:ci.md" });
+  await ui.press({ key: "delete:viewer:ci.md" });
+  expect(calls.find((c) => c.args[0] === "read")?.args[2]).toBe(CARD_PATH);
   await ui.unmount();
 });

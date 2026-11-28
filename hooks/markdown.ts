@@ -204,7 +204,8 @@ type Block =
   | { kind: "table"; rows: string[] };
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
-const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+// The closing #s of a heading need a space before them: "## Using C#" keeps its #.
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+(?:\[[ xX]\]\s+)?)(.*)$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
@@ -223,7 +224,9 @@ function blocks(src: string): { block: Block; loose: boolean }[] {
   for (const line of src.split("\n")) {
     if (fence) {
       const close = FENCE.exec(line);
-      if (close?.[1]?.startsWith(fence.marker) && !close[2]?.trim()) {
+      // a fence closes on a run of its own character at least as long as the one that opened it
+      const run = close?.[1] ?? "";
+      if (run[0] === fence.marker[0] && run.length >= fence.marker.length && !close?.[2]?.trim()) {
         fence.block.close = line;
         fence = undefined;
       } else fence.block.lines.push(line);
@@ -233,7 +236,7 @@ function blocks(src: string): { block: Block; loose: boolean }[] {
     if (opening?.[1]) {
       const block: Extract<Block, { kind: "code" }> = { kind: "code", open: line, lines: [], close: "" };
       add(block);
-      fence = { block, marker: opening[1].slice(0, 3) };
+      fence = { block, marker: opening[1] };
       continue;
     }
     if (!line.trim()) {

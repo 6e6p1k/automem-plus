@@ -49,3 +49,15 @@ def test_a_rule_promoted_on_one_machine_reaches_the_other(machines):
     assert b.use().read("budget.md") is None  # the note's deletion syncs...
     rule = os.path.join(str(b.config), "rules", "automem-budget.md")
     assert os.path.exists(rule) and "Use at most one subagent." in read(rule)  # ...and so does the rule
+
+
+def test_a_note_in_a_folder_inside_memory_is_listed_and_promoted(repo, env):
+    folder = claudecode.memory_dir(repo)
+    os.makedirs(os.path.join(folder, "prefs"))
+    with open(os.path.join(folder, "prefs", "terse.md"), "w") as f:
+        f.write("---\nname: terse\ndescription: Keep replies short\nmetadata:\n  type: feedback\n---\n\nShort.\n")
+    assert "prefs/terse.md" in promote.list_text(repo)
+    out = promote.promote(repo, "prefs/terse.md")
+    assert "Moved to" in out and os.path.exists(os.path.join(str(env / "config"), "rules", "automem-prefs-terse.md"))
+    assert not os.path.exists(os.path.join(folder, "prefs", "terse.md"))
+    assert "No note" in promote.promote(repo, "../escape.md")
