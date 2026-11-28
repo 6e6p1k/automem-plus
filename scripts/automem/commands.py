@@ -2,8 +2,8 @@
 
 Each command can be typed two ways: /automem-plus:<name> (a real slash command, so it shows in the
 / menu) or ::automem <name>. Either way the prompt hook sees the text first. For every command but
-handoff and reconcile it answers and blocks the prompt, which costs no tokens and leaves nothing
-in Claude's context.
+handoff, reconcile and memories it answers and blocks the prompt, which costs no tokens and leaves
+nothing in Claude's context. memories opens a pane, which the plugin's mod (hooks/register.tsx) draws.
 
 Claude Code shows a hook's answer as plain text (no markdown, and maybe no fixed-width font), so
 answers are laid out with line breaks, short labels and a few marks, never with columns or markup.
@@ -28,6 +28,7 @@ GROUPS = [
         Command("handoff", "", "Claude updates the handoff note now"),
         Command("status", "", "is it working here: rules, handoff, sync, anything waiting"),
         Command("review", "", "which features and notes earn their keep (no model call)"),
+        Command("memories", "", "open the memory viewer: notes by type, the handoff, sync (desktop app and CLI)"),
     ]),
     ("Several machines", [
         Command("reconcile", "[all]", 'Claude unites memory merged from several machines; "all" repeats old copies'),
@@ -138,9 +139,18 @@ COMMANDS = {  # name: (handler, how many arguments it takes)
 }
 
 
+VIEWER_WITHOUT_MOD = (
+    "The memory viewer is a pane drawn by the plugin's mod, and the mod didn't load here. Mods run in the "
+    "Claude Code desktop app and the CLI (not in cloud sessions), on a version that supports them. "
+    "/automem-plus:status shows the same facts as text."
+)
+
+
 def run(name, args, cwd):
     """The answer to one of the commands the hook answers. Anything that isn't a complete command
     gets the overview."""
+    if name == "memories":
+        return VIEWER_WITHOUT_MOD
     handler, arity = COMMANDS.get(name, (None, ()))
     if handler and (arity is ANY or len(args) in arity):
         return handler(args, cwd)

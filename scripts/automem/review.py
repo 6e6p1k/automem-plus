@@ -93,6 +93,17 @@ def metrics(events, now):
         + ("" if mature or not first else " (running < 30 days)"),
     )
 
+    # Memory widgets: viewer opens and hand edits in the last 30 days, judged once the log is 30 days old.
+    window = now - constants.SYNC_JUDGED_AFTER_DAYS * constants.DAY
+    widget_uses = [u for u in events if u.get("feature") == "memory_ui" and u.get("ts", 0) >= window]
+    log_mature = 1 if events and events[0].get("ts", now) <= window else 0
+    out["memory_ui"] = Measure(
+        len(widget_uses),
+        log_mature,
+        f"{len(widget_uses)} viewer opens and edits from a card in 30 days"
+        + ("" if log_mature else " (usage log < 30 days old)"),
+    )
+
     other = {
         u["file"] for u in writes if not handoff.is_handoff(u.get("file", "")) and u.get("file") != constants.INDEX_FILE
     }

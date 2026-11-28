@@ -1,0 +1,193 @@
+import json
+import os
+import subprocess
+import sys
+import time
+
+import pytest
+from automem import cards, claudecode, commands, constants, gitrepo, handoff, notefiles, plugin, review, state, usage
+from helpers import FAKE_API_KEY_LINE, SCRIPTS, git, read, run_hook, write
+
+NOTE = """---
+name: ci-runs-on-fridays
+description: CI only runs on Fridays
+metadata:
+  type: project
+  origin: told in passing
+---
+
+CI only runs on Fridays.
+
+**Why:** the runners are shared.
+"""
+
+INDEX = """- [CI on Fridays](ci.md) — CI only runs on Fridays
+- [Gone](gone.md) — points at nothing
+"""
+
+
+@pytest.fixture
+def folder(repo):
+    path = claudecode.memory_dir(repo)
+    os.makedirs(path)
+    write(os.path.join(path, "ci.md"), NOTE)
+    write(os.path.join(path, constants.INDEX_FILE), INDEX)
+    return path
+
+
+def cli(*args, stdin=""):
+    proc = subprocess.run(
+        [sys.executable, os.path.join(SCRIPTS, "card.py"), *args], input=stdin, capture_output=True, text=True
+    )
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)
+
+
+def test_parse_reads_the_built_in_note_format():
+    fields, body = cards.parse(NOTE)
+    assert fields == {"name": "ci-runs-on-fridays", "description": "CI only runs on Fridays", "type": "project"}
+    assert body.startswith("\nCI only runs on Fridays.")
+    assert cards.parse("no frontmatter at all\n") == ({}, "no frontmatter at all\n")
+    assert cards.parse('---\ndescription: "a: b"\ntype: user\n---\nx')[0] == {"description": "a: b", "type": "user"}
+
+
+def test_render_changes_only_what_was_edited():
+    same = cards.render(NOTE)
+    assert same == NOTE
+    edited = cards.render(NOTE, description="CI runs on  Fridays\nand Mondays", kind="feedback")
+    assert "description: CI runs on Fridays and Mondays\n" in edited
+    assert "  type: feedback\n  origin: told in passing\n" in edited and edited.endswith("the runners are shared.\n")
+    assert cards.render(NOTE, body="Only Mondays now.") == NOTE.split("\n\n")[0] + "\n\nOnly Mondays now.\n"
+    assert 'description: "needs: quotes"' in cards.render(NOTE, description="needs: quotes")
+    folded = "---\nname: x\ndescription: >\n  a long\n  folded one\ntype: user\n---\nbody\n"
+    assert cards.render(folded, description="short") == "---\nname: x\ndescription: short\ntype: user\n---\nbody\n"
+    bare = cards.render("---\nname: x\n---\nbody\n", description="d", kind="user")
+    assert bare == "---\nname: x\ndescription: d\nmetadata:\n  type: user\n---\nbody\n"
+    assert cards.render("just text\n", body="new") == "new\n"
+
+
+def test_root_says_where_the_widgets_show(repo, folder, monkeypatch):
+    info = cards.root_info(repo)
+    assert info["on"] and info["handoff"] == handoff.handoff_name(gitrepo.branch(repo))
+    assert f"{os.path.realpath(folder)}/" in info["roots"]
+    assert cli("root", repo) == info
+    plugin.set_feature("memory_ui", False)
+    off = cards.root_info(repo)
+    assert not off["on"] and "retired" in off["why"] and "roots" not in off
+    plugin.set_feature("memory_ui", True)
+    monkeypatch.setenv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+    assert cards.root_info(repo)["why"] == "auto memory is off for this project"
+
+
+def test_a_worktree_shows_the_main_checkouts_memory(repo, folder, env):
+    tree = str(env / "tree")
+    git("worktree", "add", "-q", "-b", "feature/x", tree, cwd=repo)
+    info = cards.root_info(tree)
+    assert info["handoff"] == "handoff-feature-x.md" and f"{os.path.realpath(folder)}/" in info["roots"]
+
+
+def test_read_draws_notes_handoffs_and_secrets(repo, folder):
+    card = cards.read(repo, os.path.join(folder, "ci.md"))
+    assert card["ok"] and card["kind"] == "note" and card["type"] == "project"
+    assert card["description"] == "CI only runs on Fridays" and card["body"].startswith("CI only runs")
+    assert card["stamp"] == notefiles.digest(read(os.path.join(folder, "ci.md")).encode()) and not card["secret"]
+    name = handoff.handoff_name(gitrepo.branch(repo))
+    write(
+        os.path.join(folder, name),
+        "---\nname: h\ndescription: where we are\n---\n\n- **Goal:** ship the viewer\n"
+        "- **Next steps:**\n  1. run the tests\n  2. commit\n",
+    )
+    handoff_card = cards.read(repo, os.path.join(folder, name))
+    assert handoff_card["kind"] == "handoff" and handoff_card["current"]
+    assert handoff_card["summary"] == {"goal": "ship the viewer", "next": "run the tests"}
+    write(os.path.join(folder, "key.md"), FAKE_API_KEY_LINE + "\n")
+    assert cards.read(repo, os.path.join(folder, "key.md"))["secret"]
+    assert cards.read(repo, os.path.join(folder, constants.INDEX_FILE))["kind"] == "index"
+    assert not cards.read(repo, os.path.join(repo, "a.txt"))["ok"]
+    assert not cards.read(repo, os.path.join(folder, "..", "escape.md"))["ok"]
+
+
+def test_listing_has_the_index_health_handoffs_and_sync(repo, folder):
+    write(os.path.join(folder, "loose.md"), "---\nname: loose\ndescription: no index line\n---\nx\n")
+    write(os.path.join(folder, "handoff-merged-branch.md"), "old state\n")
+    data = cli("list", repo, "--opened")
+    assert data["on"] and data["project"] == os.path.basename(repo)
+    assert sorted(n["card"]["file"] for n in data["notes"]) == ["ci.md", "handoff-merged-branch.md", "loose.md"]
+    assert data["index"] == {
+        "exists": True,
+        "missing": ["handoff-merged-branch.md", "loose.md"],
+        "dangling": ["gone.md"],
+    }
+    assert data["orphaned"] == ["handoff-merged-branch.md"]
+    assert not data["sync"]["on"] and "no store" in data["sync"]["why"] and data["sync"]["waiting"] == []
+    assert [u["event"] for u in usage.read_usage() if u["feature"] == "memory_ui"] == ["opened"]
+    plain = cards.listing(repo)
+    assert plain["notes"] == data["notes"] and len(usage.read_usage()) == 1  # only --opened logs
+
+
+def test_listing_marks_notes_nobody_opened(repo, folder):
+    usage.remember_repo(repo)
+    old = time.time() - (constants.STALE_DAYS + 1) * constants.DAY
+    os.utime(os.path.join(folder, "ci.md"), (old, old))
+    assert cards.listing(repo)["stale"] == ["ci.md"]
+
+
+def test_an_edit_is_checked_backed_up_and_written(repo, folder):
+    path = os.path.join(folder, "ci.md")
+    stamp = cards.read(repo, path)["stamp"]
+    stale = cards.change(repo, path, {"description": "x", "expected": "not-the-stamp"})
+    assert stale == {"ok": False, "reason": cards.CHANGED} and read(path) == NOTE
+    assert not cards.change(repo, path, {"type": "opinion", "expected": stamp})["ok"]
+    done = cards.change(repo, path, {"description": "CI runs on Mondays", "body": "Mondays.", "expected": stamp})
+    assert done["ok"] and done["card"]["description"] == "CI runs on Mondays" and done["card"]["body"] == "Mondays."
+    assert "  origin: told in passing\n" in read(path)
+    backups = os.path.join(state.state_dir(), "backups")
+    saved = [os.path.join(b, n) for b, _, names in os.walk(backups) for n in names]
+    assert len(saved) == 1 and read(saved[0]) == NOTE and "before-hand-edit" in saved[0]
+    again = cards.change(repo, path, {"description": "CI runs on Mondays", "expected": done["card"]["stamp"]})
+    assert again["ok"] and len([n for _, _, names in os.walk(backups) for n in names]) == 1  # no change, no write
+    assert [u["event"] for u in usage.read_usage() if u["feature"] == "memory_ui"] == ["edited"]
+    index = cards.change(repo, os.path.join(folder, constants.INDEX_FILE), {"body": "x"})
+    assert not index["ok"] and "MEMORY.md" in index["reason"]
+    assert not cards.change(repo, os.path.join(repo, "a.txt"), {"body": "x"})["ok"]
+
+
+def test_a_delete_takes_the_note_and_its_index_line(repo, folder):
+    path = os.path.join(folder, "ci.md")
+    out = cli("delete", repo, path, stdin=json.dumps({"expected": cards.read(repo, path)["stamp"]}))
+    assert out == {"ok": True, "indexLines": 1}
+    assert not os.path.exists(path) and read(os.path.join(folder, constants.INDEX_FILE)) == INDEX.splitlines(True)[1]
+    saved = {n for _, _, names in os.walk(os.path.join(state.state_dir(), "backups")) for n in names}
+    assert saved == {"ci.md", constants.INDEX_FILE}
+    assert cli("delete", repo, path, stdin="{}")["reason"] == "this note isn't in memory any more"
+
+
+def test_nothing_is_written_where_the_widgets_are_off(repo, folder):
+    plugin.set_feature("memory_ui", False)
+    path = os.path.join(folder, "ci.md")
+    out = cards.delete(repo, path, {})
+    assert not out["ok"] and "retired" in out["reason"] and os.path.exists(path)
+    assert cards.listing(repo) == {"ok": True, "on": False, "why": cards.root_info(repo)["why"]}
+
+
+def test_the_cli_refuses_bad_input(repo, folder):
+    assert cli("change", repo, os.path.join(folder, "ci.md"), stdin="[1]")["reason"] == "stdin must be a JSON object"
+    assert cli("nonsense")["reason"].startswith("usage: card.py")
+
+
+def test_memories_passes_to_the_mod_and_says_why_without_it(repo, env):
+    assert run_hook("prompt.py", {"session_id": "m", "cwd": repo, "prompt": "/automem-plus:memories"}) is None
+    out = run_hook("prompt.py", {"session_id": "m", "cwd": repo, "prompt": "::automem memories"})
+    assert out["decision"] == "block" and out["reason"] == commands.VIEWER_WITHOUT_MOD
+
+
+def test_review_judges_the_widgets_once_the_log_is_a_month_old(env):
+    now = time.time()
+    young = review.metrics([{"ts": now - 5, "feature": "session", "event": "start"}], now)["memory_ui"]
+    assert young.sample == 0 and "< 30 days" in young.detail
+    old = [{"ts": now - 40 * constants.DAY, "feature": "session", "event": "start"}]
+    unused = review.metrics(old, now)["memory_ui"]
+    assert (unused.value, unused.sample) == (0, 1)
+    assert review.verdict(plugin.features()["memory_ui"], unused.value, unused.sample).startswith("retire?")
+    used = review.metrics([*old, {"ts": now - 60, "feature": "memory_ui", "event": "opened"}], now)["memory_ui"]
+    assert review.verdict(plugin.features()["memory_ui"], used.value, used.sample) == "keep"

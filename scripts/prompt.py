@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """UserPromptSubmit hook: the plugin's commands, typed as /automem-plus:<name> or ::automem <name>.
 
-handoff and reconcile reach Claude with extra context. Every other command is answered here
-(see automem/commands.py) and never reaches Claude.
+handoff and reconcile reach Claude with extra context. /automem-plus:memories passes through to the
+plugin's mod, which opens the viewer (its ::automem spelling is caught by the mod before this hook;
+reaching here means the mod didn't load). Every other command is answered here (see
+automem/commands.py) and never reaches Claude.
 """
 
 import json
@@ -50,6 +52,8 @@ def main():
     if not parsed:
         return
     command, args = parsed
+    if command == "memories" and data.get("prompt", "").lstrip().startswith("/"):
+        return  # the mod's command.run hook answers it; without the mod, the skill tells Claude to say so
     cwd = session.start_dir(data)
     root, is_git = gitrepo.project_root(cwd)
     handoff_file = handoff.handoff_name(gitrepo.branch(cwd) if is_git else None)
