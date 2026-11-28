@@ -38,5 +38,16 @@
   },
   "canary": "cross_clone",
   "enabled": true
+ },
+ "memory_ui": {
+  "what": "Cards under memory writes, edits and deletes from a card, and the /automem-plus:memories viewer (desktop app and CLI)",
+  "used": "the viewer is opened, or a note is edited or deleted from a card",
+  "kill": {
+   "metric": "uses_per_30_days",
+   "below": 1,
+   "min_sample": 1
+  },
+  "canary": null,
+  "enabled": true
  }
 }
