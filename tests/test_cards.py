@@ -230,8 +230,8 @@ def test_listing_says_where_and_when_this_project_synced(repo, folder):
     store.add_owner("me")
     sync.run(repo, lock_wait=1)
     info = cards.listing(repo)["sync"]
-    assert info["on"] and info["remote"] is False
-    assert info["last"]["push"] is None and info["last"]["fetched"] and info["last"]["ts"] > 0
+    assert info["on"] and info["problem"] == "" and info["waiting"] == []
+    assert info["last"]["says"] == "saved in the local store (it has no remote)" and info["last"]["ts"] > 0
     assert info["store"]["folder"] == "github.com__me__tally" and info["store"]["web"] == ""
     assert info["store"]["path"].endswith("store")
     git("remote", "add", "origin", "https://user:secret@github.com/me/memory-store.git", cwd=state.store_dir())

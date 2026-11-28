@@ -62,9 +62,9 @@ export const LISTING: OpenListing = {
   sync: {
     on: true,
     why: "the repo owner me is yours",
-    waiting: [{ file: "ci.md", kept: "local" }],
-    last: { ts: 1795856400, push: "pushed", fetched: true, conflicts: [], skipped: [] },
-    remote: true,
+    problem: "1 to reconcile",
+    last: { ts: 1795856400, says: "pushed", conflicts: [], skipped: [] },
+    waiting: ["ci.md"],
     store: {
       path: "~/.claude/memory-store",
       remote: "git@github.com:me/memory-store.git",
@@ -73,6 +73,7 @@ export const LISTING: OpenListing = {
       folderWeb: "https://github.com/me/memory-store/tree/main/github.com__someone__tally",
     },
   },
+
 };
 
 // What the prompt box holds when the mod reads it; a test sets it and puts it back.
